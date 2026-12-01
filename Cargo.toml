@@ -10,7 +10,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
-repository = "https://github.com/ehristoforu/zolt"
+repository = "https://github.com/ehristoforu/202002202"
 
 [workspace.dependencies]
 tao = "0.38.0"
