@@ -89,10 +89,7 @@ fn scheme_of(input: &str) -> Option<&str> {
 }
 
 fn looks_like_host(input: &str) -> bool {
-    let host = input
-        .split(|c| matches!(c, '/' | '?' | '#'))
-        .next()
-        .unwrap_or(input);
+    let host = input.split(['/', '?', '#']).next().unwrap_or(input);
     let host = host.rsplit('@').next().unwrap_or(host);
 
     if host.starts_with('[') {
