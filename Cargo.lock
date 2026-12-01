@@ -2619,7 +2619,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zolt-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2631,14 +2631,14 @@ dependencies = [
 
 [[package]]
 name = "zolt-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "url",
 ]
 
 [[package]]
 name = "zolt-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gtk",
  "tao",
