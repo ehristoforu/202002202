@@ -1,0 +1,12 @@
+# Local reference checkouts. Not part of the product or the repository.
+/examples/
+
+# Rust
+/target/
+
+# Local profiles and test output
+*.db
+*.db-shm
+*.db-wal
+*.log
+.DS_Store
