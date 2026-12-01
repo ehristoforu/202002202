@@ -108,6 +108,8 @@ jobs:
             echo "zolt did not stay alive under X11 (exit $status)"
             exit 1
           fi
+          grep -q "zolt: ui ready" smoke.log || { echo "trusted UI did not load"; exit 1; }
+          grep -q "zolt: page loaded" smoke.log || { echo "content webview did not load"; exit 1; }
 
   smoke-linux-wayland:
     name: smoke (Linux Wayland)
@@ -160,6 +162,8 @@ jobs:
             echo "zolt did not stay alive under Wayland (exit $status)"
             exit 1
           fi
+          grep -q "zolt: ui ready" smoke.log || { echo "trusted UI did not load"; exit 1; }
+          grep -q "zolt: page loaded" smoke.log || { echo "content webview did not load"; exit 1; }
 
   build-windows:
     name: build (Windows 11 x64)

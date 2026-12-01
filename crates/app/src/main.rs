@@ -161,6 +161,9 @@ impl Browser {
         match event {
             UserEvent::Ipc(command) => self.handle_command(command),
             UserEvent::UiLoaded => {
+                if !self.ui_ready {
+                    eprintln!("zolt: ui ready");
+                }
                 self.ui_ready = true;
                 self.push_state();
             }
@@ -176,6 +179,7 @@ impl Browser {
                 self.push_state();
             }
             UserEvent::LoadFinished => {
+                eprintln!("zolt: page loaded");
                 self.state.loading = false;
                 self.refresh();
             }
