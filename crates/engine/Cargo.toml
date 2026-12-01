@@ -1,0 +1,18 @@
+[package]
+name = "zolt-engine"
+description = "System webview integration for Zolt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+tao.workspace = true
+wry.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19.0"
+
+[lints]
+workspace = true

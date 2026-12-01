@@ -5,8 +5,8 @@ A lightweight, memory-conscious desktop browser for Windows 11 and Linux
 on Windows, WebKitGTK 4.1 on Linux. An optional original C++ engine is a later
 milestone and never blocks the system-engine build.
 
-Status: **M0 — development infrastructure**. The current binary opens an empty
-window; webviews arrive in M1.
+Status: **M1 — minimal browser**. One window, a trusted UI webview, one content
+webview, address bar and back/forward/reload. Multiple tabs arrive in M2.
 
 ## Rules that shape the code
 

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+    <title>New Tab</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #1b1d21;
+        color: #f0f2f5;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, sans-serif;
+      }
+      main {
+        max-width: 560px;
+        padding: 40px;
+        text-align: center;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 32px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+      p {
+        margin: 0;
+        color: #9aa0a8;
+      }
+      @media (prefers-color-scheme: light) {
+        html,
+        body {
+          background: #f4f5f7;
+          color: #1b1d21;
+        }
+        p {
+          color: #6b7078;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Zolt</h1>
+      <p>Type an address or a search query in the bar above.</p>
+    </main>
+  </body>
+</html>
