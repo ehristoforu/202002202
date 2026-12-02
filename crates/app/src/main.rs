@@ -62,6 +62,7 @@ enum UserEvent {
         tab: TabId,
     },
     Action(String),
+    BlockedTracker,
     OpenInNewTab {
         url: String,
         private: bool,
@@ -87,6 +88,7 @@ struct SiteInfo {
     live_tabs: usize,
     memory_mb: u64,
     engine: &'static str,
+    blocked: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -160,6 +162,7 @@ struct Browser {
     closed: Vec<(String, String)>,
     fullscreen: bool,
     split: Option<TabId>,
+    blocked: usize,
     last_action: Instant,
 }
 
@@ -231,6 +234,7 @@ impl Browser {
             closed: Vec::new(),
             fullscreen: false,
             split: None,
+            blocked: 0,
             last_action: Instant::now(),
         };
 
@@ -276,6 +280,11 @@ impl Browser {
             browser.show_active();
         }
 
+        if let Some(arg) = std::env::args().skip(1).find(|arg| !arg.starts_with('-')) {
+            browser.open_tab();
+            browser.navigate(&arg);
+        }
+
         browser.update_window_title();
         Ok(browser)
     }
@@ -303,6 +312,7 @@ impl Browser {
         let load_proxy = self.proxy.clone();
         let action_proxy = self.proxy.clone();
         let window_proxy = self.proxy.clone();
+        let blocked_proxy = self.proxy.clone();
 
         let builder = WebViewBuilder::new_with_web_context(&mut self.content_context)
             .with_bounds(content_bounds)
@@ -322,6 +332,7 @@ impl Browser {
                 }
                 if block_trackers && zolt_adblock::is_tracker(&url) {
                     eprintln!("zolt: blocked tracker {url}");
+                    let _ = blocked_proxy.send_event(UserEvent::BlockedTracker);
                     return false;
                 }
                 let _ = nav_proxy.send_event(UserEvent::UrlChanged { tab: id, url });
@@ -519,6 +530,10 @@ impl Browser {
                 self.save_session();
             }
             UserEvent::Action(action) => self.handle_action(&action),
+            UserEvent::BlockedTracker => {
+                self.blocked = self.blocked.saturating_add(1);
+                self.push_state();
+            }
             UserEvent::OpenInNewTab { url, private } => {
                 let url = if self.profile.settings.strip_tracking_params {
                     zolt_adblock::strip_tracking_params(&url)
@@ -1169,6 +1184,7 @@ impl Browser {
                     } else {
                         "WebKitGTK"
                     },
+                    blocked: self.blocked,
                 };
                 self.push_call("site", &info);
             }
