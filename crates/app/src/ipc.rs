@@ -82,6 +82,8 @@ pub enum IpcCommand {
         folder: bool,
     },
     ImportBookmarks,
+    UnlockCopy,
+    ClearSiteData,
     Suggest {
         query: String,
     },

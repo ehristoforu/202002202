@@ -184,6 +184,7 @@ impl Tabs {
                     title: tab.title.clone(),
                     muted: tab.muted,
                     pinned: tab.pinned,
+                    zoom: 1.0,
                 })
                 .collect(),
             active,

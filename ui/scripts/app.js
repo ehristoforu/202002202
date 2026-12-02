@@ -137,6 +137,10 @@
       liveTabsLabel: "Live tabs",
       open: "Open",
       showFolder: "Show folder",
+      unlockCopy: "Unlock copy and right-click",
+      clearSiteData: "Clear cookies and storage",
+      copyUnlocked: "Copy restrictions removed",
+      dataCleared: "Cookies and storage cleared",
 
       tabCount: (n) => `${n} tabs`,
     },
@@ -223,6 +227,10 @@
       liveTabsLabel: "Живых вкладок",
       open: "Открыть",
       showFolder: "Показать папку",
+      unlockCopy: "Разрешить копирование и правый клик",
+      clearSiteData: "Очистить cookie и хранилище",
+      copyUnlocked: "Ограничения копирования сняты",
+      dataCleared: "Cookie и хранилище очищены",
 
       tabCount: (n) => `${n} вкладок`,
     },
@@ -700,6 +708,8 @@
       ["toggleSplit", "split", "duplicate"],
       ["site", "site", "settings"],
       ["importBookmarks", "importBookmarks", "downloads"],
+      ["unlockCopy", "unlockCopy", "reader"],
+      ["clearSiteData", "clearSiteData", "closeTab"],
       ["settings", "settings", "settings"],
     ];
   }

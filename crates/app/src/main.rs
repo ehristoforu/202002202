@@ -62,6 +62,10 @@ enum UserEvent {
         tab: TabId,
     },
     Action(String),
+    OpenInNewTab {
+        url: String,
+        private: bool,
+    },
     DownloadStarted {
         url: String,
         path: Option<PathBuf>,
@@ -298,6 +302,7 @@ impl Browser {
         let title_proxy = self.proxy.clone();
         let load_proxy = self.proxy.clone();
         let action_proxy = self.proxy.clone();
+        let window_proxy = self.proxy.clone();
 
         let builder = WebViewBuilder::new_with_web_context(&mut self.content_context)
             .with_bounds(content_bounds)
@@ -332,7 +337,12 @@ impl Browser {
                 };
                 let _ = load_proxy.send_event(event);
             })
-            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_new_window_req_handler(move |url, _| {
+                if is_allowed_content_url(&url) {
+                    let _ = window_proxy.send_event(UserEvent::OpenInNewTab { url, private });
+                }
+                NewWindowResponse::Deny
+            })
             .with_permission_handler(|_| PermissionResponse::Deny)
             .with_initialization_script(media_script(block_autoplay, muted))
             .with_initialization_script(shortcut_script())
@@ -509,6 +519,14 @@ impl Browser {
                 self.save_session();
             }
             UserEvent::Action(action) => self.handle_action(&action),
+            UserEvent::OpenInNewTab { url, private } => {
+                let url = if self.profile.settings.strip_tracking_params {
+                    zolt_adblock::strip_tracking_params(&url)
+                } else {
+                    url
+                };
+                self.open_tab_with(&url, "New Tab", private);
+            }
             UserEvent::DownloadStarted { url, path } => {
                 self.downloads.push(DownloadView {
                     url,
@@ -595,6 +613,8 @@ impl Browser {
             IpcCommand::ToggleSplit => self.toggle_split(),
             IpcCommand::OpenDownload { path, folder } => self.open_download(&path, folder),
             IpcCommand::ImportBookmarks => self.import_bookmarks(),
+            IpcCommand::UnlockCopy => self.unlock_copy(),
+            IpcCommand::ClearSiteData => self.clear_site_data(),
             IpcCommand::Suggest { query } => self.suggest(&query),
             IpcCommand::UiReady => eprintln!("zolt: ui script ready"),
             IpcCommand::UiError { message } => {
@@ -643,6 +663,8 @@ impl Browser {
             "site" => self.open_panel(PanelKind::Site),
             "split" => self.toggle_split(),
             "importBookmarks" => self.import_bookmarks(),
+            "unlockCopy" => self.unlock_copy(),
+            "clearSiteData" => self.clear_site_data(),
             "toggleBookmark" => self.toggle_bookmark(),
             "zoomIn" => self.zoom_by(0.1),
             "zoomOut" => self.zoom_by(-0.1),
@@ -778,6 +800,27 @@ impl Browser {
         {
             let _ = (target, folder);
         }
+    }
+
+    fn unlock_copy(&self) {
+        if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
+            let _ = view.evaluate_script(UNLOCK_COPY_SCRIPT);
+        }
+        self.push_call("toast", &"copyUnlocked");
+    }
+
+    fn clear_site_data(&mut self) {
+        let Some(id) = self.tabs.active() else {
+            return;
+        };
+        if let Some(view) = self.views.get(&id) {
+            if let Err(error) = view.clear_all_browsing_data() {
+                eprintln!("zolt: cannot clear site data: {error}");
+                return;
+            }
+        }
+        self.reload();
+        self.push_call("toast", &"dataCleared");
     }
 
     fn import_bookmarks(&mut self) {
@@ -1661,6 +1704,18 @@ fn escape_html(value: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
 }
+
+const UNLOCK_COPY_SCRIPT: &str = r#"(() => {
+  for (const element of document.querySelectorAll("*")) {
+    element.style.setProperty("user-select", "text", "important");
+    element.style.setProperty("-webkit-user-select", "text", "important");
+    element.oncopy = null;
+    element.oncontextmenu = null;
+    element.onselectstart = null;
+    element.onmousedown = null;
+  }
+  document.addEventListener("contextmenu", (event) => event.stopPropagation(), true);
+})();"#;
 
 fn cosmetic_script(enabled: bool) -> String {
     if !enabled {
