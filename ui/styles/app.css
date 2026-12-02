@@ -89,6 +89,10 @@ body {
   color: var(--text);
 }
 
+.tab.sleeping {
+  opacity: 0.62;
+}
+
 .tab-title {
   flex: 1;
   min-width: 0;
@@ -300,7 +304,7 @@ body {
 }
 
 .status {
-  width: 56px;
+  width: 150px;
   height: 16px;
   color: var(--muted);
   font-size: 11px;

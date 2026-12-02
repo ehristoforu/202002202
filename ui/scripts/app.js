@@ -50,7 +50,10 @@
 
     for (const tab of tabs) {
       const element = document.createElement("div");
-      element.className = "tab" + (tab.id === activeId ? " active" : "");
+      element.className =
+        "tab" +
+        (tab.id === activeId ? " active" : "") +
+        (tab.sleeping ? " sleeping" : "");
       element.setAttribute("role", "tab");
       element.setAttribute("aria-selected", tab.id === activeId ? "true" : "false");
       element.title = tabTitle(tab);
@@ -164,7 +167,13 @@
     document.body.classList.toggle("loading", Boolean(next.loading));
     back.disabled = !next.canGoBack;
     forward.disabled = !next.canGoForward;
-    status.textContent = next.loading ? "Loading" : "";
+    const stats =
+      (next.liveTabs || 0) +
+      "/" +
+      (Array.isArray(next.tabs) ? next.tabs.length : 0) +
+      " live" +
+      (next.memoryMb ? " \u00b7 " + next.memoryMb + " MB" : "");
+    status.textContent = next.loading ? "Loading" : stats;
 
     bookmark.textContent = next.bookmarked ? "\u2605" : "\u2606";
     bookmark.setAttribute("aria-pressed", next.bookmarked ? "true" : "false");

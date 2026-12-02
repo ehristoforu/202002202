@@ -4,6 +4,7 @@ mod assets;
 mod ipc;
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tao::{
@@ -21,6 +22,7 @@ use wry::{
 use zolt_core::{
     address::{AddressTarget, resolve_address, search_url},
     layout::{Rect as LayoutRect, chrome_rect, content_rect},
+    memory::{LiveTab, tabs_to_sleep},
     navigation::{display_url, is_allowed_content_url, is_trusted_ui_url},
     tab::{TabId, Tabs},
 };
@@ -37,6 +39,7 @@ const UI_URL: &str = "zolt://localhost/";
 const MAX_IPC_BYTES: usize = 8 * 1024;
 const MAX_ADDRESS_BYTES: usize = 4 * 1024;
 const MAX_SESSION_TABS: usize = 50;
+const TICK_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
 enum UserEvent {
@@ -55,6 +58,7 @@ struct TabView {
     title: String,
     url: String,
     loading: bool,
+    sleeping: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -69,6 +73,8 @@ struct UiState {
     panel: Option<PanelKind>,
     tabs: Vec<TabView>,
     active_id: Option<TabId>,
+    live_tabs: usize,
+    memory_mb: u64,
 }
 
 struct Browser {
@@ -89,6 +95,7 @@ struct Browser {
     storage: Option<Storage>,
     panel: Option<PanelKind>,
     ui_ready: bool,
+    last_used: HashMap<TabId, Instant>,
 }
 
 impl Browser {
@@ -146,6 +153,7 @@ impl Browser {
             storage,
             panel: None,
             ui_ready: false,
+            last_used: HashMap::new(),
         };
 
         let mut session = if browser.profile.settings.restore_session {
@@ -166,7 +174,12 @@ impl Browser {
                 .map(|tab| (tab.id, tab.url.clone()))
                 .collect();
 
+            // Only the active tab gets a webview at startup. The rest restore
+            // lazily when activated.
             for (id, url) in items {
+                if browser.tabs.active() != Some(id) {
+                    continue;
+                }
                 if let Err(error) = browser.create_view(id, &url) {
                     eprintln!("zolt: failed to restore tab {id}: {error}");
                     browser.tabs.close(id);
@@ -222,7 +235,82 @@ impl Browser {
 
         let view = self.surface.build(&self.window, builder)?;
         self.views.insert(id, view);
+        self.last_used.insert(id, Instant::now());
         Ok(())
+    }
+
+    /// Recreate a sleeping tab's webview and load its last URL.
+    fn wake_tab(&mut self, id: TabId) {
+        if self.views.contains_key(&id) {
+            return;
+        }
+        let Some(url) = self.tabs.get(id).map(|tab| tab.url.clone()) else {
+            return;
+        };
+        if let Err(error) = self.create_view(id, &url) {
+            eprintln!("zolt: failed to wake tab {id}: {error}");
+            return;
+        }
+        if let Some(meta) = self.tabs.get_mut(id) {
+            meta.loading = true;
+        }
+    }
+
+    fn sleep_tab(&mut self, id: TabId) {
+        if self.tabs.active() == Some(id) {
+            return;
+        }
+        if self.views.remove(&id).is_some() {
+            if let Some(meta) = self.tabs.get_mut(id) {
+                meta.loading = false;
+            }
+            self.last_used.remove(&id);
+        }
+    }
+
+    fn live_tabs(&self) -> Vec<LiveTab> {
+        self.last_used
+            .iter()
+            .filter(|(id, _)| self.views.contains_key(id))
+            .map(|(id, last_active)| LiveTab {
+                id: *id,
+                last_active: *last_active,
+            })
+            .collect()
+    }
+
+    /// Sleep least-recently-used background tabs above the live cap.
+    fn enforce_cap(&mut self) {
+        let live = self.live_tabs();
+        let sleeping = tabs_to_sleep(
+            &live,
+            self.tabs.active(),
+            self.profile.settings.live_tab_cap(),
+            Duration::ZERO,
+            Instant::now(),
+        );
+        for id in sleeping {
+            self.sleep_tab(id);
+        }
+    }
+
+    /// Periodic pass: sleep background tabs idle past the configured timeout.
+    fn tick(&mut self) {
+        let live = self.live_tabs();
+        let sleeping = tabs_to_sleep(
+            &live,
+            self.tabs.active(),
+            self.profile.settings.live_tab_cap(),
+            self.profile.settings.idle_timeout(),
+            Instant::now(),
+        );
+        if sleeping.is_empty() {
+            return;
+        }
+        for id in sleeping {
+            self.sleep_tab(id);
+        }
+        self.push_state();
     }
 
     fn handle(&mut self, event: UserEvent) {
@@ -318,6 +406,7 @@ impl Browser {
             meta.loading = true;
             meta.url = display_url(&url).unwrap_or_default().to_owned();
         }
+        self.wake_tab(id);
         if let Some(view) = self.views.get(&id) {
             if view.load_url(&url).is_err()
                 && let Some(meta) = self.tabs.get_mut(id)
@@ -381,6 +470,7 @@ impl Browser {
             return;
         }
         self.show_active();
+        self.enforce_cap();
         self.push_state();
         self.save_session();
     }
@@ -390,6 +480,7 @@ impl Browser {
             return;
         }
         self.views.remove(&id);
+        self.last_used.remove(&id);
 
         if self.tabs.is_empty() {
             self.open_tab();
@@ -405,7 +496,10 @@ impl Browser {
         if !self.tabs.activate(id) {
             return;
         }
+        self.wake_tab(id);
+        self.last_used.insert(id, Instant::now());
         self.show_active();
+        self.enforce_cap();
         self.push_state();
         self.save_session();
     }
@@ -585,9 +679,12 @@ impl Browser {
                     title: tab.title.clone(),
                     url: tab.url.clone(),
                     loading: tab.loading,
+                    sleeping: !self.views.contains_key(&tab.id),
                 })
                 .collect(),
             active_id: self.tabs.active(),
+            live_tabs: self.views.len(),
+            memory_mb: process_memory_mb(),
         }
     }
 
@@ -694,9 +791,10 @@ fn main() {
     };
 
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + TICK_INTERVAL);
 
         match event {
+            Event::NewEvents(_) => browser.tick(),
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -721,6 +819,26 @@ fn rects(width: f64, height: f64, chrome_height: f64) -> (Rect, Rect) {
         to_wry_rect(chrome_rect(width, height, chrome_height)),
         to_wry_rect(content_rect(width, height, chrome_height)),
     )
+}
+
+fn process_memory_mb() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(statm) = std::fs::read_to_string("/proc/self/statm") else {
+            return 0;
+        };
+        let pages: u64 = statm
+            .split_whitespace()
+            .nth(1)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        pages.saturating_mul(4096) / (1024 * 1024)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        0
+    }
 }
 
 fn to_wry_rect(rect: LayoutRect) -> Rect {

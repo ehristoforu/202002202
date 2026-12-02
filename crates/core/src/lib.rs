@@ -6,5 +6,6 @@
 
 pub mod address;
 pub mod layout;
+pub mod memory;
 pub mod navigation;
 pub mod tab;

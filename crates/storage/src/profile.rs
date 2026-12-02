@@ -9,6 +9,10 @@ use zolt_core::tab::Session;
 pub struct Settings {
     pub search_engine: SearchEngine,
     pub restore_session: bool,
+    /// Maximum live content webviews. Clamped when used.
+    pub max_live_tabs: usize,
+    /// Background tabs sleep after this many seconds. Zero disables idle sleep.
+    pub sleep_after_seconds: u64,
 }
 
 impl Default for Settings {
@@ -16,7 +20,20 @@ impl Default for Settings {
         Self {
             search_engine: SearchEngine::DuckDuckGo,
             restore_session: true,
+            max_live_tabs: 6,
+            sleep_after_seconds: 300,
         }
+    }
+}
+
+impl Settings {
+    pub fn live_tab_cap(&self) -> usize {
+        self.max_live_tabs
+            .clamp(zolt_core::memory::MIN_LIVE_TABS, 20)
+    }
+
+    pub fn idle_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.sleep_after_seconds.min(24 * 60 * 60))
     }
 }
 
