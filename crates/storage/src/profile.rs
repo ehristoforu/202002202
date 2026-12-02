@@ -23,6 +23,25 @@ impl Theme {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Language {
+    #[default]
+    Auto,
+    En,
+    Ru,
+}
+
+impl Language {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::En => "en",
+            Self::Ru => "ru",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -43,6 +62,7 @@ pub struct Settings {
     /// Inject JavaScript files from the profile `extensions` directory.
     pub user_scripts: bool,
     pub theme: Theme,
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -58,6 +78,7 @@ impl Default for Settings {
             block_autoplay: true,
             user_scripts: true,
             theme: Theme::System,
+            language: Language::Auto,
         }
     }
 }

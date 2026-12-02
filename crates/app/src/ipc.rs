@@ -9,6 +9,7 @@ pub enum PanelKind {
     History,
     Downloads,
     Settings,
+    Menu,
 }
 
 /// Commands accepted from the trusted UI. Anything else is ignored.
@@ -22,6 +23,7 @@ pub enum IpcCommand {
     Forward,
     Reload,
     NewTab,
+    NewPrivateTab,
     CloseTab {
         id: TabId,
     },
@@ -33,6 +35,9 @@ pub enum IpcCommand {
     },
     ClosePanel,
     ToggleBookmark,
+    RemoveBookmark {
+        url: String,
+    },
     ClearHistory,
     OpenUrl {
         url: String,
@@ -51,6 +56,23 @@ pub enum IpcCommand {
     ToggleMute,
     UpdateSettings {
         settings: serde_json::Value,
+    },
+    ReopenTab,
+    NextTab,
+    PrevTab,
+    ActivateIndex {
+        index: usize,
+    },
+    ToggleFullscreen,
+    Print,
+    DevTools,
+    ToggleReader,
+    TogglePin {
+        id: TabId,
+    },
+    DuplicateTab,
+    Suggest {
+        query: String,
     },
     UiReady,
     UiError {

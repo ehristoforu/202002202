@@ -12,7 +12,7 @@ use tao::{
     dpi::{LogicalSize, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::{Window, WindowBuilder},
+    window::{Fullscreen, Icon, Window, WindowBuilder},
 };
 use wry::{
     NewWindowResponse, PageLoadEvent, PermissionResponse, Rect, WebContext, WebView,
@@ -28,7 +28,7 @@ use zolt_core::{
     tab::{TabId, Tabs},
 };
 use zolt_engine::Surface;
-use zolt_storage::{Bookmark, HistoryEntry, Profile, Settings, Storage};
+use zolt_storage::{Bookmark, HistoryEntry, Profile, Settings, Storage, SuggestEntry};
 
 use ipc::{IpcCommand, PanelKind};
 
@@ -61,6 +61,7 @@ enum UserEvent {
     LoadFinished {
         tab: TabId,
     },
+    Action(String),
     DownloadStarted {
         url: String,
         path: Option<PathBuf>,
@@ -91,6 +92,8 @@ struct TabView {
     sleeping: bool,
     zoom: f64,
     muted: bool,
+    pinned: bool,
+    private: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -108,6 +111,9 @@ struct UiState {
     live_tabs: usize,
     memory_mb: u64,
     theme: &'static str,
+    language: &'static str,
+    fullscreen: bool,
+    private: bool,
 }
 
 struct Browser {
@@ -133,6 +139,9 @@ struct Browser {
     zooms: HashMap<TabId, f64>,
     downloads: Vec<DownloadView>,
     user_scripts: Vec<String>,
+    closed: Vec<(String, String)>,
+    fullscreen: bool,
+    last_action: Instant,
 }
 
 impl Browser {
@@ -200,6 +209,9 @@ impl Browser {
             zooms: HashMap::new(),
             downloads: Vec::new(),
             user_scripts,
+            closed: Vec::new(),
+            fullscreen: false,
+            last_action: Instant::now(),
         };
 
         let mut session = if browser.profile.settings.restore_session {
@@ -253,6 +265,7 @@ impl Browser {
         let block_trackers = self.profile.settings.block_trackers;
         let block_autoplay = self.profile.settings.block_autoplay;
         let muted = self.tabs.get(id).is_some_and(|tab| tab.muted);
+        let private = self.tabs.get(id).is_some_and(|tab| tab.private);
         let user_scripts = if self.profile.settings.user_scripts {
             self.user_scripts.clone()
         } else {
@@ -262,11 +275,21 @@ impl Browser {
         let nav_proxy = self.proxy.clone();
         let title_proxy = self.proxy.clone();
         let load_proxy = self.proxy.clone();
+        let action_proxy = self.proxy.clone();
 
         let builder = WebViewBuilder::new_with_web_context(&mut self.content_context)
             .with_bounds(content_bounds)
             .with_visible(false)
+            .with_incognito(private)
+            .with_back_forward_navigation_gestures(true)
+            .with_hotkeys_zoom(true)
+            .with_devtools(true)
             .with_navigation_handler(move |url| {
+                if let Some(action) = url.strip_prefix("zolt-action:") {
+                    let action = action.split('?').next().unwrap_or_default().to_owned();
+                    let _ = action_proxy.send_event(UserEvent::Action(action));
+                    return false;
+                }
                 if !is_allowed_content_url(&url) {
                     return false;
                 }
@@ -289,7 +312,9 @@ impl Browser {
             })
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_permission_handler(|_| PermissionResponse::Deny)
-            .with_initialization_script(media_script(block_autoplay, muted));
+            .with_initialization_script(media_script(block_autoplay, muted))
+            .with_initialization_script(shortcut_script())
+            .with_initialization_script(reader_script());
 
         let builder = user_scripts.into_iter().fold(builder, |builder, script| {
             builder.with_initialization_script(script)
@@ -456,6 +481,7 @@ impl Browser {
                 self.push_state();
                 self.save_session();
             }
+            UserEvent::Action(action) => self.handle_action(&action),
             UserEvent::DownloadStarted { url, path } => {
                 self.downloads.push(DownloadView {
                     url,
@@ -495,11 +521,13 @@ impl Browser {
             IpcCommand::Forward => self.go_forward(),
             IpcCommand::Reload => self.reload(),
             IpcCommand::NewTab => self.open_tab(),
+            IpcCommand::NewPrivateTab => self.open_private_tab(),
             IpcCommand::CloseTab { id } => self.close_tab(id),
             IpcCommand::ActivateTab { id } => self.activate_tab(id),
             IpcCommand::ShowPanel { kind } => self.open_panel(kind),
             IpcCommand::ClosePanel => self.close_panel(),
             IpcCommand::ToggleBookmark => self.toggle_bookmark(),
+            IpcCommand::RemoveBookmark { url } => self.remove_bookmark(&url),
             IpcCommand::ClearHistory => self.clear_history(),
             IpcCommand::OpenUrl { url } => self.open_url(&url),
             IpcCommand::ZoomIn => self.zoom_by(0.1),
@@ -510,18 +538,8 @@ impl Browser {
                 forward,
                 first,
             } => self.find(&query, forward, first),
-            IpcCommand::OpenFind => {
-                if !self.find_open {
-                    self.find_open = true;
-                    self.apply_bounds();
-                }
-            }
-            IpcCommand::CloseFind => {
-                if self.find_open {
-                    self.find_open = false;
-                    self.apply_bounds();
-                }
-            }
+            IpcCommand::OpenFind => self.open_find(),
+            IpcCommand::CloseFind => self.close_find(),
             IpcCommand::ClearDownloads => {
                 self.downloads.clear();
                 if self.panel == Some(PanelKind::Downloads) {
@@ -530,11 +548,201 @@ impl Browser {
             }
             IpcCommand::ToggleMute => self.toggle_mute(),
             IpcCommand::UpdateSettings { settings } => self.update_settings(settings),
+            IpcCommand::ReopenTab => self.reopen_tab(),
+            IpcCommand::NextTab => self.cycle_tab(1),
+            IpcCommand::PrevTab => self.cycle_tab(-1),
+            IpcCommand::ActivateIndex { index } => self.activate_index(index),
+            IpcCommand::ToggleFullscreen => self.toggle_fullscreen(),
+            IpcCommand::Print => self.print_page(),
+            IpcCommand::DevTools => self.open_devtools(),
+            IpcCommand::ToggleReader => self.toggle_reader(),
+            IpcCommand::TogglePin { id } => self.toggle_pin(id),
+            IpcCommand::DuplicateTab => self.duplicate_tab(),
+            IpcCommand::Suggest { query } => self.suggest(&query),
             IpcCommand::UiReady => eprintln!("zolt: ui script ready"),
             IpcCommand::UiError { message } => {
                 let message: String = message.chars().take(512).collect();
                 eprintln!("zolt: ui error: {message}");
             }
+        }
+    }
+
+    fn handle_action(&mut self, action: &str) {
+        let now = Instant::now();
+        if now.saturating_duration_since(self.last_action) < Duration::from_millis(60) {
+            return;
+        }
+        self.last_action = now;
+
+        match action {
+            "back" => self.go_back(),
+            "forward" => self.go_forward(),
+            "reload" => self.reload(),
+            "newTab" => self.open_tab(),
+            "newPrivateTab" => self.open_private_tab(),
+            "closeTab" => {
+                if let Some(id) = self.tabs.active() {
+                    self.close_tab(id);
+                }
+            }
+            "reopenTab" => self.reopen_tab(),
+            "nextTab" => self.cycle_tab(1),
+            "prevTab" => self.cycle_tab(-1),
+            "activateIndex1" => self.activate_index(1),
+            "activateIndex2" => self.activate_index(2),
+            "activateIndex3" => self.activate_index(3),
+            "activateIndex4" => self.activate_index(4),
+            "activateIndex5" => self.activate_index(5),
+            "activateIndex6" => self.activate_index(6),
+            "activateIndex7" => self.activate_index(7),
+            "activateIndex8" => self.activate_index(8),
+            "activateLast" => self.activate_index(usize::MAX),
+            "focusAddress" => self.focus_address(),
+            "find" => self.open_find(),
+            "bookmarks" => self.open_panel(PanelKind::Bookmarks),
+            "history" => self.open_panel(PanelKind::History),
+            "downloads" => self.open_panel(PanelKind::Downloads),
+            "settings" => self.open_panel(PanelKind::Settings),
+            "toggleBookmark" => self.toggle_bookmark(),
+            "zoomIn" => self.zoom_by(0.1),
+            "zoomOut" => self.zoom_by(-0.1),
+            "zoomReset" => self.set_zoom(1.0),
+            "toggleMute" => self.toggle_mute(),
+            "reader" => self.toggle_reader(),
+            "fullscreen" => self.toggle_fullscreen(),
+            "print" => self.print_page(),
+            "devtools" => self.open_devtools(),
+            _ => {}
+        }
+    }
+
+    fn open_find(&mut self) {
+        if !self.find_open {
+            self.find_open = true;
+            self.apply_bounds();
+        }
+        self.push_call("focusFind", &());
+    }
+
+    fn close_find(&mut self) {
+        if self.find_open {
+            self.find_open = false;
+            self.apply_bounds();
+        }
+    }
+
+    fn focus_address(&self) {
+        self.push_call("focusAddress", &());
+    }
+
+    fn cycle_tab(&mut self, delta: isize) {
+        let ids = self.tabs.ids();
+        if ids.len() < 2 {
+            return;
+        }
+        let position = ids
+            .iter()
+            .position(|id| Some(*id) == self.tabs.active())
+            .unwrap_or(0) as isize;
+        let next = (position + delta).rem_euclid(ids.len() as isize) as usize;
+        self.activate_tab(ids[next]);
+    }
+
+    fn activate_index(&mut self, index: usize) {
+        let ids = self.tabs.ids();
+        if ids.is_empty() {
+            return;
+        }
+        let position = if index == usize::MAX {
+            ids.len() - 1
+        } else {
+            index.saturating_sub(1).min(ids.len() - 1)
+        };
+        self.activate_tab(ids[position]);
+    }
+
+    fn reopen_tab(&mut self) {
+        let Some((url, title)) = self.closed.pop() else {
+            return;
+        };
+        self.open_tab_with(&url, &title, false);
+    }
+
+    fn duplicate_tab(&mut self) {
+        let Some(tab) = self.tabs.active_tab() else {
+            return;
+        };
+        let (url, title, private) = (tab.url.clone(), tab.title.clone(), tab.private);
+        self.open_tab_with(&url, &title, private);
+    }
+
+    fn toggle_pin(&mut self, id: TabId) {
+        let pinned = self.tabs.get(id).is_some_and(|tab| tab.pinned);
+        if self.tabs.set_pinned(id, !pinned) {
+            self.push_state();
+            self.save_session();
+        }
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        self.fullscreen = !self.fullscreen;
+        self.window.set_fullscreen(if self.fullscreen {
+            Some(Fullscreen::Borderless(None))
+        } else {
+            None
+        });
+        self.apply_bounds();
+        self.push_state();
+    }
+
+    fn print_page(&self) {
+        if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
+            let _ = view.print();
+        }
+    }
+
+    fn open_devtools(&self) {
+        if let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) {
+            view.open_devtools();
+        }
+    }
+
+    fn toggle_reader(&mut self) {
+        let Some(id) = self.tabs.active() else {
+            return;
+        };
+        let Some(view) = self.views.get(&id) else {
+            return;
+        };
+        let _ = view.evaluate_script("window.__zoltReaderToggle && window.__zoltReaderToggle();");
+    }
+
+    fn suggest(&self, query: &str) {
+        let Some(storage) = &self.storage else {
+            self.push_call("suggestions", &Vec::<SuggestEntry>::new());
+            return;
+        };
+        let query: String = query.chars().take(128).collect();
+        match storage.suggestions(&query, 8) {
+            Ok(entries) => self.push_call("suggestions", &entries),
+            Err(error) => {
+                eprintln!("zolt: suggestions failed: {error}");
+                self.push_call("suggestions", &Vec::<SuggestEntry>::new());
+            }
+        }
+    }
+
+    fn remove_bookmark(&mut self, url: &str) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        if let Err(error) = storage.remove_bookmark(url) {
+            eprintln!("zolt: cannot remove bookmark: {error}");
+            return;
+        }
+        self.push_state();
+        if self.panel == Some(PanelKind::Bookmarks) {
+            self.load_panel(PanelKind::Bookmarks);
         }
     }
 
@@ -623,10 +831,17 @@ impl Browser {
     }
 
     fn open_tab(&mut self) {
+        self.open_tab_with("", "New Tab", false);
+    }
+
+    fn open_private_tab(&mut self) {
+        self.open_tab_with("", "Private", true);
+    }
+
+    fn open_tab_with(&mut self, url: &str, title: &str, private: bool) {
         self.panel = None;
-        self.apply_bounds();
-        let id = self.tabs.add("", "New Tab");
-        if let Err(error) = self.create_view(id, "") {
+        let id = self.tabs.add_full(url, title, private, false);
+        if let Err(error) = self.create_view(id, url) {
             eprintln!("zolt: failed to create tab: {error}");
             self.tabs.close(id);
             return;
@@ -638,6 +853,15 @@ impl Browser {
     }
 
     fn close_tab(&mut self, id: TabId) {
+        let closed = self.tabs.get(id).and_then(|tab| {
+            (!tab.private && !tab.url.is_empty()).then(|| (tab.url.clone(), tab.title.clone()))
+        });
+        if let Some(tab) = closed {
+            self.closed.push(tab);
+            if self.closed.len() > 25 {
+                self.closed.remove(0);
+            }
+        }
         if !self.tabs.close(id) {
             return;
         }
@@ -668,10 +892,11 @@ impl Browser {
 
     fn show_active(&mut self) {
         let active = self.tabs.active();
+        let visible = self.panel.is_none() && !self.fullscreen;
         for (id, view) in &self.views {
-            let _ = view.set_visible(Some(*id) == active);
+            let _ = view.set_visible(visible && Some(*id) == active);
         }
-        if let Some(view) = active.and_then(|id| self.views.get(&id)) {
+        if visible && let Some(view) = active.and_then(|id| self.views.get(&id)) {
             let _ = view.focus();
         }
         self.update_window_title();
@@ -689,6 +914,7 @@ impl Browser {
             return;
         }
         self.apply_bounds();
+        self.show_active();
         self.push_state();
     }
 
@@ -708,6 +934,7 @@ impl Browser {
             },
             PanelKind::Downloads => self.push_downloads(),
             PanelKind::Settings => self.push_call("settings", &self.profile.settings),
+            PanelKind::Menu => self.push_state(),
         }
     }
 
@@ -849,7 +1076,7 @@ impl Browser {
         let Some(meta) = self.tabs.get(id) else {
             return;
         };
-        if meta.url.is_empty() {
+        if meta.url.is_empty() || meta.private {
             return;
         }
         if let Err(error) = storage.record_visit(&meta.url, &meta.title) {
@@ -929,12 +1156,17 @@ impl Browser {
                     sleeping: !self.views.contains_key(&tab.id),
                     zoom: self.zooms.get(&tab.id).copied().unwrap_or(1.0),
                     muted: tab.muted,
+                    pinned: tab.pinned,
+                    private: tab.private,
                 })
                 .collect(),
             active_id: self.tabs.active(),
             live_tabs: self.views.len(),
             memory_mb: process_memory_mb(),
             theme: self.profile.settings.theme.as_str(),
+            language: self.profile.settings.language.as_str(),
+            fullscreen: self.fullscreen,
+            private: active.is_some_and(|tab| tab.private),
         }
     }
 
@@ -972,22 +1204,43 @@ impl Browser {
             .inner_size()
             .to_logical::<f64>(self.window.scale_factor());
 
-        let mut chrome_height = if self.panel.is_some() {
-            (size.height * 0.55).clamp(
-                zolt_core::layout::CHROME_HEIGHT,
-                (size.height - 1.0).max(zolt_core::layout::CHROME_HEIGHT),
-            )
-        } else {
-            zolt_core::layout::CHROME_HEIGHT
-        };
-        if self.find_open {
-            chrome_height = (chrome_height + FINDBAR_HEIGHT).min((size.height - 1.0).max(1.0));
+        if self.fullscreen {
+            let _ = self.ui.set_visible(false);
+            let (_, content_bounds) = rects(size.width, size.height, 0.0);
+            for view in self.views.values() {
+                let _ = view.set_bounds(content_bounds);
+                let _ = view.set_visible(false);
+            }
+            return;
         }
 
-        let (ui_bounds, content_bounds) = rects(size.width, size.height, chrome_height);
+        let mut chrome_height = zolt_core::layout::CHROME_HEIGHT;
+        if self.find_open {
+            chrome_height += FINDBAR_HEIGHT;
+        }
+        chrome_height = chrome_height.min((size.height - 1.0).max(1.0));
+
+        // Panels take over the whole window and content views are hidden, so
+        // opening a panel never resizes or reflows page content.
+        let (ui_bounds, content_bounds) = if self.panel.is_some() {
+            (
+                to_wry_rect(chrome_rect(size.width, size.height, size.height)),
+                to_wry_rect(content_rect(
+                    size.width,
+                    size.height,
+                    zolt_core::layout::CHROME_HEIGHT,
+                )),
+            )
+        } else {
+            rects(size.width, size.height, chrome_height)
+        };
+
+        let _ = self.ui.set_visible(true);
         let _ = self.ui.set_bounds(ui_bounds);
-        for view in self.views.values() {
+        let active = self.tabs.active();
+        for (id, view) in &self.views {
             let _ = view.set_bounds(content_bounds);
+            let _ = view.set_visible(self.panel.is_none() && Some(*id) == active);
         }
     }
 
@@ -1026,6 +1279,7 @@ fn main() {
         .with_title("Zolt")
         .with_inner_size(LogicalSize::new(INITIAL_WIDTH, INITIAL_HEIGHT))
         .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
+        .with_window_icon(app_icon())
         .build(&event_loop)
     {
         Ok(window) => window,
@@ -1051,7 +1305,10 @@ fn main() {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => *control_flow = ControlFlow::Exit,
+            } => {
+                browser.save_session();
+                *control_flow = ControlFlow::Exit;
+            }
             Event::WindowEvent {
                 event: WindowEvent::Resized(size),
                 ..
@@ -1072,6 +1329,125 @@ fn rects(width: f64, height: f64, chrome_height: f64) -> (Rect, Rect) {
         to_wry_rect(chrome_rect(width, height, chrome_height)),
         to_wry_rect(content_rect(width, height, chrome_height)),
     )
+}
+
+fn shortcut_script() -> &'static str {
+    r#"(() => {
+  if (window.__zoltShortcuts) return;
+  window.__zoltShortcuts = true;
+  let last = 0;
+  const send = (name) => {
+    const now = Date.now();
+    if (now - last < 60) return;
+    last = now;
+    try { location.href = "zolt-action:" + name + "?n=" + now; } catch (_) {}
+  };
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing) return;
+    const key = event.key;
+    const lower = key.toLowerCase();
+    const ctrl = event.ctrlKey || event.metaKey;
+    if (key === "F5") { event.preventDefault(); send("reload"); return; }
+    if (key === "F9") { event.preventDefault(); send("reader"); return; }
+    if (key === "F11") { event.preventDefault(); send("fullscreen"); return; }
+    if (key === "F12") { event.preventDefault(); send("devtools"); return; }
+    if (event.altKey && key === "ArrowLeft") { event.preventDefault(); send("back"); return; }
+    if (event.altKey && key === "ArrowRight") { event.preventDefault(); send("forward"); return; }
+    if (!ctrl || event.altKey) return;
+    if (key === "Tab") { event.preventDefault(); send(event.shiftKey ? "prevTab" : "nextTab"); return; }
+    if (key === "PageDown") { event.preventDefault(); send("nextTab"); return; }
+    if (key === "PageUp") { event.preventDefault(); send("prevTab"); return; }
+    if (/^[1-9]$/.test(key)) { event.preventDefault(); send(key === "9" ? "activateLast" : "activateIndex" + key); return; }
+    if (event.shiftKey) {
+      if (lower === "t") send("reopenTab");
+      else if (lower === "n") send("newPrivateTab");
+      else if (lower === "b") send("bookmarks");
+      else if (lower === "i") send("devtools");
+      return;
+    }
+    const map = {
+      t: "newTab", w: "closeTab", l: "focusAddress", r: "reload", f: "find",
+      h: "history", j: "downloads", d: "toggleBookmark", p: "print",
+      "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "zoomReset"
+    };
+    const action = map[lower];
+    if (action) { event.preventDefault(); send(action); }
+  }, true);
+})();"#
+}
+
+fn reader_script() -> &'static str {
+    r#"(() => {
+  if (window.__zoltReaderToggle) return;
+  window.__zoltReaderToggle = () => {
+    const existing = document.getElementById("zolt-reader");
+    if (existing) {
+      existing.remove();
+      document.documentElement.style.overflow = "";
+      return false;
+    }
+    const candidates = Array.from(document.querySelectorAll(
+      "article, main, [role=main], .post, .article, .content, #content"
+    ));
+    let best = null;
+    let bestScore = 0;
+    for (const element of candidates) {
+      const text = element.innerText || "";
+      const score = text.length + element.querySelectorAll("p").length * 180;
+      if (score > bestScore) { best = element; bestScore = score; }
+    }
+    if (!best || bestScore < 500) return false;
+    const root = document.createElement("div");
+    root.id = "zolt-reader";
+    const style = document.createElement("style");
+    style.textContent = `
+      #zolt-reader{position:fixed;inset:0;z-index:2147483647;overflow:auto;
+        background:#0b0b0c;color:#f2f2f2;padding:56px 20px;font:18px/1.75 Georgia,serif}
+      #zolt-reader article{max-width:720px;margin:0 auto}
+      #zolt-reader img{max-width:100%;height:auto;border-radius:6px}
+      #zolt-reader a{color:#f2f2f2}
+      #zolt-reader h1,#zolt-reader h2{line-height:1.25}
+      @media (prefers-color-scheme: light){
+        #zolt-reader{background:#fafafa;color:#111}
+        #zolt-reader a{color:#111}
+      }`;
+    const article = document.createElement("article");
+    const clone = best.cloneNode(true);
+    clone.querySelectorAll("script,style,iframe,form,nav,aside,button").forEach((node) => node.remove());
+    article.append(...clone.childNodes);
+    root.append(style, article);
+    document.documentElement.style.overflow = "hidden";
+    document.body.append(root);
+    return true;
+  };
+})();"#
+}
+
+fn app_icon() -> Option<Icon> {
+    const SIZE: u32 = 64;
+    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = (x as f64 + 0.5 - 32.0).abs();
+            let dy = (y as f64 + 0.5 - 32.0).abs();
+            let inside = dx <= 26.0 && dy <= 26.0 && (dx - 26.0).max(dy - 26.0) <= 6.0
+                || (dx <= 20.0 && dy <= 20.0);
+            if !inside {
+                continue;
+            }
+            let index = ((y * SIZE + x) * 4) as usize;
+            let z = (x as f64 - 18.0).abs() < 14.0
+                && ((y >= 18 && y <= 24)
+                    || (y >= 40 && y <= 46)
+                    || ((y > 24 && y < 40) && (x as i32 - (46 - (y as i32 - 24))).abs() < 4));
+            let value = if z { 245 } else { 12 };
+            rgba[index] = value;
+            rgba[index + 1] = value;
+            rgba[index + 2] = value;
+            rgba[index + 3] = 255;
+        }
+    }
+    Icon::from_rgba(rgba, SIZE, SIZE).ok()
 }
 
 fn media_script(block_autoplay: bool, muted: bool) -> String {

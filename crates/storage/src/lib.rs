@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-pub use profile::{Profile, Settings};
+pub use profile::{Language, Profile, Settings, Theme};
 
 const SCHEMA_VERSION: i64 = 1;
 
@@ -95,6 +95,18 @@ pub struct Bookmark {
     pub url: String,
     pub title: String,
     pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestEntry {
+    pub url: String,
+    pub title: String,
+    pub kind: String,
+}
+
+fn matches(url: &str, title: &str, query: &str) -> bool {
+    url.to_lowercase().contains(query) || title.to_lowercase().contains(query)
 }
 
 pub struct Storage {
@@ -204,6 +216,46 @@ impl Storage {
             })
             .optional()?;
         Ok(found.is_some())
+    }
+
+    /// Ranked history and bookmark matches for the address bar. Small limits;
+    /// scan is bounded to a few hundred recent rows.
+    pub fn suggestions(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SuggestEntry>, StorageError> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        let mut entries = Vec::new();
+        for bookmark in self.bookmarks(300)? {
+            if matches(&bookmark.url, &bookmark.title, &query) && seen.insert(bookmark.url.clone())
+            {
+                entries.push(SuggestEntry {
+                    url: bookmark.url,
+                    title: bookmark.title,
+                    kind: "bookmark".to_owned(),
+                });
+            }
+        }
+        for visit in self.history(500)? {
+            if entries.len() >= limit {
+                break;
+            }
+            if matches(&visit.url, &visit.title, &query) && seen.insert(visit.url.clone()) {
+                entries.push(SuggestEntry {
+                    url: visit.url,
+                    title: visit.title,
+                    kind: "history".to_owned(),
+                });
+            }
+        }
+        entries.truncate(limit);
+        Ok(entries)
     }
 
     /// Returns the new bookmark state.

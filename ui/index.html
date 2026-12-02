@@ -11,67 +11,93 @@
     <link rel="stylesheet" href="/styles/app.css">
   </head>
   <body>
-    <header class="chrome">
+    <header id="chrome" class="chrome">
       <div class="tabstrip">
         <div id="tabs" class="tabs" role="tablist" aria-label="Tabs"></div>
-        <button id="newtab" class="newtab" type="button" aria-label="New tab" title="New tab">+</button>
+        <button id="newtab" class="icon tab-new" type="button" aria-label="New tab" title="New tab">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+        </button>
+        <div class="tabstrip-space"></div>
+        <button id="menu" class="icon" type="button" aria-label="Menu" title="Menu">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="13" cy="8" r="1.1" fill="currentColor" stroke="none"/></svg>
+        </button>
       </div>
 
       <div class="toolbar">
         <nav class="nav" aria-label="Navigation">
-          <button id="back" class="icon" type="button" aria-label="Back" title="Back" disabled>&#8592;</button>
-          <button id="forward" class="icon" type="button" aria-label="Forward" title="Forward" disabled>&#8594;</button>
-          <button id="reload" class="icon" type="button" aria-label="Reload" title="Reload">&#8635;</button>
+          <button id="back" class="icon" type="button" aria-label="Back" title="Back (Alt+Left)" disabled>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.5 6 8l4.5 4.5"/></svg>
+          </button>
+          <button id="forward" class="icon" type="button" aria-label="Forward" title="Forward (Alt+Right)" disabled>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5 10 8l-4.5 4.5"/></svg>
+          </button>
+          <button id="reload" class="icon" type="button" aria-label="Reload" title="Reload (Ctrl+R)">
+            <svg id="icon-reload" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.8v2.7h-2.7"/></svg>
+          </button>
         </nav>
 
         <form id="omnibox" class="omnibox" autocomplete="off">
+          <span id="security" class="security" aria-hidden="true">
+            <svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6" rx="1.4"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>
+          </span>
           <input
             id="address"
             type="text"
             spellcheck="false"
             placeholder="Search or enter address"
             aria-label="Address and search"
+            autocapitalize="off"
           >
+          <button id="bookmark" class="icon star" type="button" aria-label="Bookmark" title="Bookmark (Ctrl+D)" aria-pressed="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2.4 1.7 3.5 3.9.6-2.8 2.7.7 3.9L8 11.3l-3.5 1.8.7-3.9-2.8-2.7 3.9-.6L8 2.4z"/></svg>
+          </button>
         </form>
 
-        <nav class="nav" aria-label="Page tools">
-          <button id="bookmark" class="icon" type="button" aria-label="Bookmark this page" title="Bookmark this page" aria-pressed="false">&#9734;</button>
-          <button id="bookmarks" class="icon" type="button" aria-label="Bookmarks" title="Bookmarks">&#9636;</button>
-          <button id="history" class="icon" type="button" aria-label="History" title="History">&#9719;</button>
-          <button id="downloads" class="icon" type="button" aria-label="Downloads" title="Downloads">&#8681;</button>
-          <button id="find" class="icon" type="button" aria-label="Find in page" title="Find in page (Ctrl+F)">&#8981;</button>
-          <button id="mute" class="icon" type="button" aria-label="Mute tab" title="Mute tab" aria-pressed="false">&#9835;</button>
-          <button id="settings" class="icon" type="button" aria-label="Settings" title="Settings">&#9881;</button>
+        <nav class="tools" aria-label="Page tools">
+          <button id="find" class="icon" type="button" aria-label="Find in page" title="Find (Ctrl+F)">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3 3"/></svg>
+          </button>
+          <button id="downloads" class="icon" type="button" aria-label="Downloads" title="Downloads (Ctrl+J)">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7M5 7l3 3 3-3M3 13h10"/></svg>
+          </button>
+          <button id="settings" class="icon" type="button" aria-label="Settings" title="Settings">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/></svg>
+          </button>
         </nav>
-
-        <nav class="nav zoom" aria-label="Zoom">
-          <button id="zoomout" class="icon small" type="button" aria-label="Zoom out" title="Zoom out">&#8722;</button>
-          <button id="zoomreset" class="zoom-value" type="button" title="Reset zoom">100%</button>
-          <button id="zoomin" class="icon small" type="button" aria-label="Zoom in" title="Zoom in">+</button>
-        </nav>
-
-        <div id="status" class="status" role="status" aria-live="polite"></div>
       </div>
 
-      <section id="findbar" class="findbar" aria-label="Find in page" hidden>
+      <div id="findbar" class="findbar" hidden>
         <input id="find-input" type="text" spellcheck="false" placeholder="Find in page" aria-label="Find in page">
         <span id="find-status" class="find-status" role="status"></span>
-        <button id="find-prev" class="panel-action" type="button" aria-label="Previous match" title="Previous match">&#8593;</button>
-        <button id="find-next" class="panel-action" type="button" aria-label="Next match" title="Next match">&#8595;</button>
-        <button id="find-close" class="panel-action" type="button" aria-label="Close find" title="Close find">&#215;</button>
-      </section>
-
-      <section id="panel" class="panel" aria-label="Browser panel" hidden>
-        <header class="panel-head">
-          <span id="panel-title" class="panel-title"></span>
-          <button id="panel-clear" class="panel-action" type="button" hidden>Clear history</button>
-          <button id="panel-close" class="panel-action" type="button" aria-label="Close panel" title="Close panel">&#215;</button>
-        </header>
-        <div id="panel-list" class="panel-list"></div>
-      </section>
+        <button id="find-prev" class="icon" type="button" aria-label="Previous match" title="Previous (Shift+Enter)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 9.5 8 5l4.5 4.5"/></svg>
+        </button>
+        <button id="find-next" class="icon" type="button" aria-label="Next match" title="Next (Enter)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6.5 8 11l4.5-4.5"/></svg>
+        </button>
+        <button id="find-close" class="icon" type="button" aria-label="Close find" title="Close">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
     </header>
 
-    <div class="progress" aria-hidden="true"></div>
+    <main id="panel" class="panel" hidden>
+      <header class="panel-head">
+        <button id="panel-back" class="icon" type="button" aria-label="Back to page" title="Back">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.5 6 8l4.5 4.5"/></svg>
+        </button>
+        <h1 id="panel-title" class="panel-title"></h1>
+        <div class="panel-actions">
+          <button id="panel-clear" class="button ghost" type="button" hidden></button>
+          <button id="panel-close" class="icon" type="button" aria-label="Close" title="Close">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+      </header>
+      <div id="panel-body" class="panel-body"></div>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
     <script src="/scripts/app.js"></script>
   </body>

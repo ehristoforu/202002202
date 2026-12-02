@@ -11,6 +11,8 @@ pub struct TabMeta {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub muted: bool,
+    pub pinned: bool,
+    pub private: bool,
 }
 
 /// Ordered tab metadata. The app owns one webview per id; this is the single
@@ -38,9 +40,19 @@ impl Tabs {
     }
 
     pub fn add(&mut self, url: impl Into<String>, title: impl Into<String>) -> TabId {
+        self.add_full(url, title, false, false)
+    }
+
+    pub fn add_full(
+        &mut self,
+        url: impl Into<String>,
+        title: impl Into<String>,
+        private: bool,
+        pinned: bool,
+    ) -> TabId {
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
-        self.tabs.push(TabMeta {
+        let tab = TabMeta {
             id,
             url: url.into(),
             title: title.into(),
@@ -48,7 +60,15 @@ impl Tabs {
             can_go_back: false,
             can_go_forward: false,
             muted: false,
-        });
+            pinned,
+            private,
+        };
+        if pinned {
+            let index = self.tabs.iter().take_while(|tab| tab.pinned).count();
+            self.tabs.insert(index, tab);
+        } else {
+            self.tabs.push(tab);
+        }
         self.active = Some(id);
         id
     }
@@ -79,6 +99,22 @@ impl Tabs {
         }
     }
 
+    /// Pin or unpin a tab, keeping pinned tabs first.
+    pub fn set_pinned(&mut self, id: TabId, pinned: bool) -> bool {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return false;
+        };
+        let mut tab = self.tabs.remove(index);
+        if tab.pinned == pinned {
+            self.tabs.insert(index, tab);
+            return true;
+        }
+        tab.pinned = pinned;
+        let target = self.tabs.iter().take_while(|tab| tab.pinned).count();
+        self.tabs.insert(target, tab);
+        true
+    }
+
     pub fn active(&self) -> Option<TabId> {
         self.active
     }
@@ -99,6 +135,10 @@ impl Tabs {
         self.tabs.iter()
     }
 
+    pub fn ids(&self) -> Vec<TabId> {
+        self.tabs.iter().map(|tab| tab.id).collect()
+    }
+
     pub fn len(&self) -> usize {
         self.tabs.len()
     }
@@ -107,19 +147,29 @@ impl Tabs {
         self.tabs.is_empty()
     }
 
+    pub fn regular_len(&self) -> usize {
+        self.tabs.iter().filter(|tab| !tab.private).count()
+    }
+
+    /// Session state never stores private tabs.
     pub fn session(&self) -> Session {
+        let active = self
+            .active
+            .filter(|id| self.get(*id).is_some_and(|tab| !tab.private));
         Session {
             tabs: self
                 .tabs
                 .iter()
+                .filter(|tab| !tab.private)
                 .map(|tab| SessionTab {
                     id: tab.id,
                     url: tab.url.clone(),
                     title: tab.title.clone(),
                     muted: tab.muted,
+                    pinned: tab.pinned,
                 })
                 .collect(),
-            active: self.active,
+            active,
         }
     }
 
@@ -142,9 +192,12 @@ impl Tabs {
                 can_go_back: false,
                 can_go_forward: false,
                 muted: tab.muted,
+                pinned: tab.pinned,
+                private: false,
             });
         }
 
+        tabs.tabs.sort_by_key(|tab| !tab.pinned);
         tabs.next_id = max_id.saturating_add(1).max(1);
         tabs.active = session
             .active
@@ -167,13 +220,23 @@ pub struct SessionTab {
     pub id: TabId,
     pub url: String,
     pub title: String,
-    #[serde(default)]
     pub muted: bool,
+    pub pinned: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn session_tab(id: TabId, url: &str, title: &str) -> SessionTab {
+        SessionTab {
+            id,
+            url: url.into(),
+            title: title.into(),
+            muted: false,
+            pinned: false,
+        }
+    }
 
     #[test]
     fn add_activates_new_tab_and_increments_id() {
@@ -224,18 +287,8 @@ mod tests {
     fn restore_keeps_order_and_valid_active() {
         let session = Session {
             tabs: vec![
-                SessionTab {
-                    id: 4,
-                    url: "https://a.example/".into(),
-                    title: "A".into(),
-                    muted: false,
-                },
-                SessionTab {
-                    id: 7,
-                    url: "https://b.example/".into(),
-                    title: "B".into(),
-                    muted: false,
-                },
+                session_tab(4, "https://a.example/", "A"),
+                session_tab(7, "https://b.example/", "B"),
             ],
             active: Some(4),
         };
@@ -249,24 +302,9 @@ mod tests {
     fn restore_drops_duplicate_and_zero_ids() {
         let session = Session {
             tabs: vec![
-                SessionTab {
-                    id: 0,
-                    url: "https://zero.example/".into(),
-                    title: String::new(),
-                    muted: false,
-                },
-                SessionTab {
-                    id: 2,
-                    url: "https://a.example/".into(),
-                    title: "A".into(),
-                    muted: false,
-                },
-                SessionTab {
-                    id: 2,
-                    url: "https://dup.example/".into(),
-                    title: "Dup".into(),
-                    muted: false,
-                },
+                session_tab(0, "https://zero.example/", ""),
+                session_tab(2, "https://a.example/", "A"),
+                session_tab(2, "https://dup.example/", "Dup"),
             ],
             active: Some(99),
         };
@@ -285,5 +323,27 @@ mod tests {
         assert!(parsed.is_ok());
         let restored = Tabs::restore(parsed.unwrap_or_default());
         assert_eq!(restored.len(), 1);
+    }
+
+    #[test]
+    fn private_tabs_are_not_persisted() {
+        let mut tabs = Tabs::new();
+        tabs.add("https://a.example/", "A");
+        tabs.add_full("https://secret.example/", "Secret", true, false);
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs.session().tabs.len(), 1);
+    }
+
+    #[test]
+    fn pinned_tabs_sort_first() {
+        let mut tabs = Tabs::new();
+        let first = tabs.add("https://a.example/", "A");
+        tabs.add("https://b.example/", "B");
+        assert!(tabs.set_pinned(first, true));
+        let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
+        assert_eq!(order, vec![first, 2]);
+        assert!(tabs.set_pinned(first, false));
+        let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
+        assert_eq!(order, vec![first, 2]);
     }
 }
