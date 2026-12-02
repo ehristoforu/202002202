@@ -46,13 +46,6 @@ enum UserEvent {
     TitleChanged { tab: TabId, title: String },
     LoadStarted { tab: TabId },
     LoadFinished { tab: TabId },
-    Payload(UiPayload),
-}
-
-#[derive(Debug)]
-enum UiPayload {
-    Bookmarks(Vec<Bookmark>),
-    History(Vec<HistoryEntry>),
 }
 
 #[derive(Debug, Serialize)]
@@ -281,10 +274,6 @@ impl Browser {
                 self.push_state();
                 self.save_session();
             }
-            UserEvent::Payload(payload) => match payload {
-                UiPayload::Bookmarks(bookmarks) => self.push_call("bookmarks", &bookmarks),
-                UiPayload::History(history) => self.push_call("history", &history),
-            },
         }
     }
 
