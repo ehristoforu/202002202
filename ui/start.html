@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{lang}}">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action {{engine}}"
     >
-    <title>New Tab</title>
+    <title>{{title}}</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -108,12 +108,12 @@
     <main>
       <div class="mark">
         <h1>Zolt</h1>
-        <span>Browser</span>
+        <span>{{browser}}</span>
       </div>
       <form action="{{engine}}" method="get">
-        <input name="q" type="search" placeholder="Search the web" autocomplete="off" autofocus>
+        <input name="q" type="search" placeholder="{{placeholder}}" autocomplete="off" autofocus>
       </form>
-      <p><kbd>Ctrl</kbd>+<kbd>K</kbd> opens the command menu. <kbd>Ctrl</kbd>+<kbd>L</kbd> focuses the address bar.</p>
+      <p>{{hint}}</p>
     </main>
   </body>
 </html>

@@ -28,7 +28,7 @@ use zolt_core::{
     tab::{TabId, Tabs},
 };
 use zolt_engine::Surface;
-use zolt_storage::{Bookmark, HistoryEntry, Profile, Settings, Storage, SuggestEntry};
+use zolt_storage::{Bookmark, HistoryEntry, Language, Profile, Settings, Storage, SuggestEntry};
 
 use ipc::{IpcCommand, PanelKind};
 
@@ -343,7 +343,10 @@ impl Browser {
             });
 
         let builder = if url.is_empty() {
-            builder.with_html(start_page(self.profile.settings.search_engine))
+            builder.with_html(start_page(
+                self.profile.settings.search_engine,
+                self.profile.settings.language,
+            ))
         } else {
             builder.with_url(&url)
         };
@@ -510,6 +513,7 @@ impl Browser {
                 if self.panel == Some(PanelKind::Downloads) {
                     self.push_downloads();
                 }
+                self.push_call("toast", if ok { "saved" } else { "failed" });
             }
         }
     }
@@ -1014,8 +1018,16 @@ impl Browser {
         }
 
         match storage.toggle_bookmark(&meta.url, &meta.title) {
-            Ok(_) => {
+            Ok(added) => {
                 self.push_state();
+                self.push_call(
+                    "toast",
+                    &if added {
+                        "bookmarkAdded"
+                    } else {
+                        "bookmarkRemoved"
+                    },
+                );
                 if self.panel == Some(PanelKind::Bookmarks) {
                     self.load_panel(PanelKind::Bookmarks);
                 }
@@ -1340,8 +1352,48 @@ fn rects(width: f64, height: f64, chrome_height: f64) -> (Rect, Rect) {
     )
 }
 
-fn start_page(engine: SearchEngine) -> String {
-    assets::START_PAGE.replace("{{engine}}", engine.base_url())
+fn ui_locale(language: Language) -> &'static str {
+    match language {
+        Language::En => "en",
+        Language::Ru => "ru",
+        Language::Auto => {
+            let value = std::env::var("LC_ALL")
+                .or_else(|_| std::env::var("LC_CTYPE"))
+                .or_else(|_| std::env::var("LANG"))
+                .unwrap_or_default();
+            if value.to_ascii_lowercase().starts_with("ru") {
+                "ru"
+            } else {
+                "en"
+            }
+        }
+    }
+}
+
+fn start_page(engine: SearchEngine, language: Language) -> String {
+    let lang = ui_locale(language);
+    let (title, browser, placeholder, hint) = if lang == "ru" {
+        (
+            "Новая вкладка",
+            "Браузер",
+            "Поиск в интернете",
+            "<kbd>Ctrl</kbd>+<kbd>K</kbd> открывает меню команд. <kbd>Ctrl</kbd>+<kbd>L</kbd> переводит фокус в адресную строку.",
+        )
+    } else {
+        (
+            "New Tab",
+            "Browser",
+            "Search the web",
+            "<kbd>Ctrl</kbd>+<kbd>K</kbd> opens the command menu. <kbd>Ctrl</kbd>+<kbd>L</kbd> focuses the address bar.",
+        )
+    };
+    assets::START_PAGE
+        .replace("{{engine}}", engine.base_url())
+        .replace("{{lang}}", lang)
+        .replace("{{title}}", title)
+        .replace("{{browser}}", browser)
+        .replace("{{placeholder}}", placeholder)
+        .replace("{{hint}}", hint)
 }
 
 fn shortcut_script() -> &'static str {

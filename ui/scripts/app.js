@@ -994,7 +994,9 @@
       address.select();
     },
     toast(message) {
-      showToast(String(message));
+      const key = String(message);
+      const value = strings[locale] && strings[locale][key];
+      showToast(typeof value === "string" ? value : key);
     },
   };
 
