@@ -1,11 +1,27 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zolt_core::address::SearchEngine;
 use zolt_core::tab::Session;
 
-use crate::settings::Settings;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub search_engine: SearchEngine,
+    pub restore_session: bool,
+}
 
-/// Small JSON profile: settings now, SQLite history/bookmarks in M2b.
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            search_engine: SearchEngine::DuckDuckGo,
+            restore_session: true,
+        }
+    }
+}
+
+/// Small JSON profile beside the SQLite database. `ZOLT_PROFILE_DIR` enables
+/// portable mode and is also used by the CI smoke runs.
 pub struct Profile {
     dir: Option<PathBuf>,
     pub settings: Settings,
@@ -17,6 +33,7 @@ impl Profile {
         if let Some(dir) = &dir {
             let _ = std::fs::create_dir_all(dir);
         }
+
         let (settings, settings_path) = match &dir {
             Some(dir) => {
                 let path = dir.join("settings.json");
@@ -33,6 +50,10 @@ impl Profile {
         }
 
         Self { dir, settings }
+    }
+
+    pub fn db_path(&self) -> Option<PathBuf> {
+        self.dir.as_ref().map(|dir| dir.join("zolt.db"))
     }
 
     pub fn load_session(&self) -> Option<Session> {

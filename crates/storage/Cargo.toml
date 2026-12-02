@@ -1,0 +1,17 @@
+[package]
+name = "zolt-storage"
+description = "Profile, settings and SQLite storage for Zolt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zolt-core = { path = "../core" }
+
+[lints]
+workspace = true

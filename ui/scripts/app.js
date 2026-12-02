@@ -8,7 +8,20 @@
   const forward = document.getElementById("forward");
   const reload = document.getElementById("reload");
   const newTab = document.getElementById("newtab");
+  const bookmark = document.getElementById("bookmark");
+  const bookmarksButton = document.getElementById("bookmarks");
+  const historyButton = document.getElementById("history");
   const status = document.getElementById("status");
+
+  const panel = document.getElementById("panel");
+  const panelTitle = document.getElementById("panel-title");
+  const panelList = document.getElementById("panel-list");
+  const panelClear = document.getElementById("panel-clear");
+  const panelClose = document.getElementById("panel-close");
+
+  let panelKind = null;
+  let bookmarks = [];
+  let historyEntries = [];
 
   function send(command) {
     const bridge = window.ipc;
@@ -63,20 +76,121 @@
     tabsElement.replaceChildren(fragment);
   }
 
+  function formatTime(seconds) {
+    try {
+      return new Date(seconds * 1000).toLocaleString();
+    } catch {
+      return "";
+    }
+  }
+
+  function renderPanel() {
+    if (!panelKind) {
+      return;
+    }
+
+    const items = panelKind === "bookmarks" ? bookmarks : historyEntries;
+    const fragment = document.createDocumentFragment();
+
+    if (items.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "panel-empty";
+      empty.textContent =
+        panelKind === "bookmarks" ? "No bookmarks yet." : "No history yet.";
+      fragment.append(empty);
+    }
+
+    for (const item of items) {
+      const entry = document.createElement("button");
+      entry.className = "entry";
+      entry.type = "button";
+
+      const title = document.createElement("span");
+      title.className = "entry-title";
+      title.textContent = item.title && item.title.trim() ? item.title : item.url;
+
+      const url = document.createElement("span");
+      url.className = "entry-url";
+      url.textContent = item.url;
+
+      entry.append(title, url);
+
+      if (panelKind === "history") {
+        const time = document.createElement("span");
+        time.className = "entry-time";
+        time.textContent = formatTime(item.visitedAt);
+        entry.append(time);
+      }
+
+      entry.addEventListener("click", () => {
+        panelKind = null;
+        panel.hidden = true;
+        send({ type: "openUrl", url: item.url });
+      });
+      fragment.append(entry);
+    }
+
+    panelList.replaceChildren(fragment);
+  }
+
+  function showPanel(kind) {
+    if (panelKind === kind) {
+      hidePanel();
+      return;
+    }
+
+    panelKind = kind;
+    panel.hidden = false;
+    panelTitle.textContent = kind === "bookmarks" ? "Bookmarks" : "History";
+    panelClear.hidden = kind !== "history";
+    renderPanel();
+    send({ type: "showPanel", kind });
+  }
+
+  function hidePanel() {
+    if (!panelKind) {
+      return;
+    }
+    panelKind = null;
+    panel.hidden = true;
+    send({ type: "closePanel" });
+  }
+
   function update(next) {
     document.body.classList.toggle("loading", Boolean(next.loading));
     back.disabled = !next.canGoBack;
     forward.disabled = !next.canGoForward;
     status.textContent = next.loading ? "Loading" : "";
 
+    bookmark.textContent = next.bookmarked ? "\u2605" : "\u2606";
+    bookmark.setAttribute("aria-pressed", next.bookmarked ? "true" : "false");
+
     renderTabs(Array.isArray(next.tabs) ? next.tabs : [], next.activeId);
 
     if (document.activeElement !== address) {
       address.value = next.url || "";
     }
+
+    panelKind = next.panel || null;
+    panel.hidden = !panelKind;
+    if (panelKind) {
+      panelTitle.textContent = panelKind === "bookmarks" ? "Bookmarks" : "History";
+      panelClear.hidden = panelKind !== "history";
+      renderPanel();
+    }
   }
 
-  window.zolt = { update };
+  window.zolt = {
+    update,
+    bookmarks(list) {
+      bookmarks = Array.isArray(list) ? list : [];
+      renderPanel();
+    },
+    history(list) {
+      historyEntries = Array.isArray(list) ? list : [];
+      renderPanel();
+    },
+  };
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -100,4 +214,13 @@
   forward.addEventListener("click", () => send({ type: "forward" }));
   reload.addEventListener("click", () => send({ type: "reload" }));
   newTab.addEventListener("click", () => send({ type: "newTab" }));
+  bookmark.addEventListener("click", () => send({ type: "toggleBookmark" }));
+  bookmarksButton.addEventListener("click", () => showPanel("bookmarks"));
+  historyButton.addEventListener("click", () => showPanel("history"));
+  panelClose.addEventListener("click", hidePanel);
+  panelClear.addEventListener("click", () => {
+    historyEntries = [];
+    renderPanel();
+    send({ type: "clearHistory" });
+  });
 })();

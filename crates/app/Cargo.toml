@@ -18,6 +18,7 @@ tao.workspace = true
 wry.workspace = true
 zolt-core = { path = "../core" }
 zolt-engine = { path = "../engine" }
+zolt-storage = { path = "../storage" }
 
 [lints]
 workspace = true

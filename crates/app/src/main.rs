@@ -2,8 +2,6 @@
 
 mod assets;
 mod ipc;
-mod profile;
-mod settings;
 
 use std::collections::HashMap;
 
@@ -27,9 +25,9 @@ use zolt_core::{
     tab::{TabId, Tabs},
 };
 use zolt_engine::Surface;
+use zolt_storage::{Bookmark, HistoryEntry, Profile, Storage};
 
-use ipc::IpcCommand;
-use profile::Profile;
+use ipc::{IpcCommand, PanelKind};
 
 const INITIAL_WIDTH: f64 = 1280.0;
 const INITIAL_HEIGHT: f64 = 800.0;
@@ -48,6 +46,13 @@ enum UserEvent {
     TitleChanged { tab: TabId, title: String },
     LoadStarted { tab: TabId },
     LoadFinished { tab: TabId },
+    Payload(UiPayload),
+}
+
+#[derive(Debug)]
+enum UiPayload {
+    Bookmarks(Vec<Bookmark>),
+    History(Vec<HistoryEntry>),
 }
 
 #[derive(Debug, Serialize)]
@@ -67,6 +72,8 @@ struct UiState {
     loading: bool,
     can_go_back: bool,
     can_go_forward: bool,
+    bookmarked: bool,
+    panel: Option<PanelKind>,
     tabs: Vec<TabView>,
     active_id: Option<TabId>,
 }
@@ -86,12 +93,23 @@ struct Browser {
     proxy: EventLoopProxy<UserEvent>,
     tabs: Tabs,
     profile: Profile,
+    storage: Option<Storage>,
+    panel: Option<PanelKind>,
     ui_ready: bool,
 }
 
 impl Browser {
     fn new(window: Window, proxy: EventLoopProxy<UserEvent>) -> Result<Self, SurfaceError> {
         let profile = Profile::open();
+        let storage = profile
+            .db_path()
+            .and_then(|path| match Storage::open(&path) {
+                Ok(storage) => Some(storage),
+                Err(error) => {
+                    eprintln!("zolt: history and bookmarks unavailable: {error}");
+                    None
+                }
+            });
         let surface = Surface::new(&window)?;
         let mut ui_context = WebContext::new(None);
         let content_context = WebContext::new(None);
@@ -132,6 +150,8 @@ impl Browser {
             proxy,
             tabs: Tabs::new(),
             profile,
+            storage,
+            panel: None,
             ui_ready: false,
         };
 
@@ -256,10 +276,15 @@ impl Browser {
                 if let Some(meta) = self.tabs.get_mut(tab) {
                     meta.loading = false;
                 }
+                self.record_visit(tab);
                 self.update_window_title();
                 self.push_state();
                 self.save_session();
             }
+            UserEvent::Payload(payload) => match payload {
+                UiPayload::Bookmarks(bookmarks) => self.push_call("bookmarks", &bookmarks),
+                UiPayload::History(history) => self.push_call("history", &history),
+            },
         }
     }
 
@@ -272,6 +297,11 @@ impl Browser {
             IpcCommand::NewTab => self.open_tab(),
             IpcCommand::CloseTab { id } => self.close_tab(id),
             IpcCommand::ActivateTab { id } => self.activate_tab(id),
+            IpcCommand::ShowPanel { kind } => self.open_panel(kind),
+            IpcCommand::ClosePanel => self.close_panel(),
+            IpcCommand::ToggleBookmark => self.toggle_bookmark(),
+            IpcCommand::ClearHistory => self.clear_history(),
+            IpcCommand::OpenUrl { url } => self.open_url(&url),
         }
     }
 
@@ -348,6 +378,8 @@ impl Browser {
     }
 
     fn open_tab(&mut self) {
+        self.panel = None;
+        self.apply_bounds();
         let id = self.tabs.add("", "New Tab");
         if let Err(error) = self.create_view(id, "") {
             eprintln!("zolt: failed to create tab: {error}");
@@ -395,6 +427,101 @@ impl Browser {
         self.update_window_title();
     }
 
+    fn open_panel(&mut self, kind: PanelKind) {
+        self.panel = Some(kind);
+        self.apply_bounds();
+        self.push_state();
+        self.load_panel(kind);
+    }
+
+    fn close_panel(&mut self) {
+        if self.panel.take().is_none() {
+            return;
+        }
+        self.apply_bounds();
+        self.push_state();
+    }
+
+    fn load_panel(&self, kind: PanelKind) {
+        let Some(storage) = &self.storage else {
+            self.push_call("bookmarks", &Vec::<Bookmark>::new());
+            self.push_call("history", &Vec::<HistoryEntry>::new());
+            return;
+        };
+
+        match kind {
+            PanelKind::Bookmarks => match storage.bookmarks(500) {
+                Ok(bookmarks) => self.push_call("bookmarks", &bookmarks),
+                Err(error) => eprintln!("zolt: cannot read bookmarks: {error}"),
+            },
+            PanelKind::History => match storage.history(300) {
+                Ok(history) => self.push_call("history", &history),
+                Err(error) => eprintln!("zolt: cannot read history: {error}"),
+            },
+        }
+    }
+
+    fn open_url(&mut self, url: &str) {
+        if display_url(url).is_none() {
+            return;
+        }
+        self.close_panel();
+        self.navigate(url);
+    }
+
+    fn toggle_bookmark(&mut self) {
+        let Some(id) = self.tabs.active() else {
+            return;
+        };
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        let Some(meta) = self.tabs.get(id) else {
+            return;
+        };
+        if meta.url.is_empty() {
+            return;
+        }
+
+        match storage.toggle_bookmark(&meta.url, &meta.title) {
+            Ok(_) => {
+                self.push_state();
+                if self.panel == Some(PanelKind::Bookmarks) {
+                    self.load_panel(PanelKind::Bookmarks);
+                }
+            }
+            Err(error) => eprintln!("zolt: cannot update bookmark: {error}"),
+        }
+    }
+
+    fn clear_history(&mut self) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        if let Err(error) = storage.clear_history() {
+            eprintln!("zolt: cannot clear history: {error}");
+            return;
+        }
+        if self.panel == Some(PanelKind::History) {
+            self.load_panel(PanelKind::History);
+        }
+    }
+
+    fn record_visit(&self, id: TabId) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        let Some(meta) = self.tabs.get(id) else {
+            return;
+        };
+        if meta.url.is_empty() {
+            return;
+        }
+        if let Err(error) = storage.record_visit(&meta.url, &meta.title) {
+            eprintln!("zolt: cannot record history: {error}");
+        }
+    }
+
     fn refresh_tab(&mut self, id: TabId) {
         let values = match self.views.get(&id) {
             Some(view) => {
@@ -439,6 +566,13 @@ impl Browser {
 
     fn state(&self) -> UiState {
         let active = self.tabs.active_tab();
+        let bookmarked = match (&self.storage, active) {
+            (Some(storage), Some(tab)) if !tab.url.is_empty() => {
+                storage.is_bookmarked(&tab.url).unwrap_or(false)
+            }
+            _ => false,
+        };
+
         UiState {
             url: active.map(|tab| tab.url.clone()).unwrap_or_default(),
             title: active
@@ -447,6 +581,8 @@ impl Browser {
             loading: active.map(|tab| tab.loading).unwrap_or(false),
             can_go_back: active.map(|tab| tab.can_go_back).unwrap_or(false),
             can_go_forward: active.map(|tab| tab.can_go_forward).unwrap_or(false),
+            bookmarked,
+            panel: self.panel,
             tabs: self
                 .tabs
                 .iter()
@@ -472,19 +608,47 @@ impl Browser {
         let _ = self.ui.evaluate_script(&script);
     }
 
+    fn push_call<T: Serialize>(&self, function: &str, value: &T) {
+        if !self.ui_ready {
+            return;
+        }
+        let Ok(json) = serde_json::to_string(value) else {
+            return;
+        };
+        let script = format!("window.zolt.{function}({json});");
+        let _ = self.ui.evaluate_script(&script);
+    }
+
     fn save_session(&self) {
         if self.profile.settings.restore_session {
             self.profile.save_session(&self.tabs.session());
         }
     }
 
-    fn resize(&mut self, size: PhysicalSize<u32>) {
-        let logical = size.to_logical::<f64>(self.window.scale_factor());
-        let (ui_bounds, content_bounds) = rects(logical.width, logical.height);
+    fn apply_bounds(&self) {
+        let size = self
+            .window
+            .inner_size()
+            .to_logical::<f64>(self.window.scale_factor());
+
+        let chrome_height = if self.panel.is_some() {
+            (size.height * 0.55).clamp(
+                zolt_core::layout::CHROME_HEIGHT,
+                (size.height - 1.0).max(zolt_core::layout::CHROME_HEIGHT),
+            )
+        } else {
+            zolt_core::layout::CHROME_HEIGHT
+        };
+
+        let (ui_bounds, content_bounds) = rects(size.width, size.height, chrome_height);
         let _ = self.ui.set_bounds(ui_bounds);
         for view in self.views.values() {
             let _ = view.set_bounds(content_bounds);
         }
+    }
+
+    fn resize(&mut self, _size: PhysicalSize<u32>) {
+        self.apply_bounds();
     }
 }
 
@@ -555,17 +719,13 @@ fn main() {
 
 fn bounds(window: &Window) -> (Rect, Rect) {
     let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    rects(size.width, size.height)
+    rects(size.width, size.height, zolt_core::layout::CHROME_HEIGHT)
 }
 
-fn rects(width: f64, height: f64) -> (Rect, Rect) {
+fn rects(width: f64, height: f64, chrome_height: f64) -> (Rect, Rect) {
     (
-        to_wry_rect(chrome_rect(width, height, zolt_core::layout::CHROME_HEIGHT)),
-        to_wry_rect(content_rect(
-            width,
-            height,
-            zolt_core::layout::CHROME_HEIGHT,
-        )),
+        to_wry_rect(chrome_rect(width, height, chrome_height)),
+        to_wry_rect(content_rect(width, height, chrome_height)),
     )
 }
 

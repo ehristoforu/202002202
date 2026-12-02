@@ -1,6 +1,13 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use zolt_core::tab::TabId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelKind {
+    Bookmarks,
+    History,
+}
 
 /// Commands accepted from the trusted UI. Anything else is ignored.
 #[derive(Debug, Deserialize)]
@@ -13,4 +20,9 @@ pub enum IpcCommand {
     NewTab,
     CloseTab { id: TabId },
     ActivateTab { id: TabId },
+    ShowPanel { kind: PanelKind },
+    ClosePanel,
+    ToggleBookmark,
+    ClearHistory,
+    OpenUrl { url: String },
 }

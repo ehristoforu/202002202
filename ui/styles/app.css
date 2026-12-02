@@ -41,11 +41,12 @@ body {
 .chrome {
   display: flex;
   flex-direction: column;
-  height: 114px;
+  height: 100%;
 }
 
 .tabstrip {
   display: flex;
+  flex: 0 0 38px;
   align-items: flex-end;
   gap: 6px;
   height: 38px;
@@ -139,7 +140,7 @@ body {
 
 .toolbar {
   display: flex;
-  flex: 1;
+  flex: 0 0 76px;
   align-items: center;
   gap: 10px;
   padding: 0 12px;
@@ -199,8 +200,107 @@ body {
   color: var(--muted);
 }
 
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--field);
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 40px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-title {
+  flex: 1;
+  font-weight: 600;
+}
+
+.panel-action {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.panel-action:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.panel-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.panel-empty {
+  margin: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.entry:hover,
+.entry:focus-visible {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.entry-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.entry-url {
+  grid-column: 1;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-time {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .status {
-  width: 72px;
+  width: 56px;
   height: 16px;
   color: var(--muted);
   font-size: 11px;

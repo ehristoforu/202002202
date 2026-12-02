@@ -113,6 +113,7 @@ jobs:
           grep -q "zolt: page loaded" smoke.log || { echo "content webview did not load"; exit 1; }
           test -f smoke-profile/settings.json || { echo "settings were not persisted"; exit 1; }
           test -f smoke-profile/session.json || { echo "session was not persisted"; exit 1; }
+          test -f smoke-profile/zolt.db || { echo "SQLite storage was not created"; exit 1; }
 
   smoke-linux-wayland:
     name: smoke (Linux Wayland)
@@ -170,6 +171,7 @@ jobs:
           grep -q "zolt: page loaded" smoke.log || { echo "content webview did not load"; exit 1; }
           test -f smoke-profile/settings.json || { echo "settings were not persisted"; exit 1; }
           test -f smoke-profile/session.json || { echo "session was not persisted"; exit 1; }
+          test -f smoke-profile/zolt.db || { echo "SQLite storage was not created"; exit 1; }
 
   build-windows:
     name: build (Windows 11 x64)
