@@ -231,7 +231,7 @@ mod tests {
             ],
             active: Some(4),
         };
-        let tabs = Tabs::restore(session);
+        let mut tabs = Tabs::restore(session);
         assert_eq!(tabs.len(), 2);
         assert_eq!(tabs.active(), Some(4));
         assert_eq!(tabs.add("", "New"), 8);
