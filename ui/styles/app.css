@@ -165,8 +165,21 @@ input::placeholder {
   color: var(--text);
 }
 
+.tab.split::after {
+  width: 5px;
+  height: 5px;
+  margin-left: 2px;
+  border: 1px solid currentColor;
+  border-radius: 1px;
+  content: "";
+}
+
 .tab.sleeping {
   opacity: 0.6;
+}
+
+.tab.dragging {
+  opacity: 0.4;
 }
 
 .tab.private {
@@ -605,6 +618,13 @@ body.panel-open .findbar {
 .entry:hover .entry-remove,
 .entry-remove:focus-visible {
   opacity: 1;
+}
+
+.entry-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .empty {

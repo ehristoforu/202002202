@@ -10,6 +10,7 @@ pub enum PanelKind {
     Downloads,
     Settings,
     Menu,
+    Site,
 }
 
 /// Commands accepted from the trusted UI. Anything else is ignored.
@@ -71,6 +72,16 @@ pub enum IpcCommand {
         id: TabId,
     },
     DuplicateTab,
+    MoveTab {
+        id: TabId,
+        index: usize,
+    },
+    ToggleSplit,
+    OpenDownload {
+        path: String,
+        folder: bool,
+    },
+    ImportBookmarks,
     Suggest {
         query: String,
     },

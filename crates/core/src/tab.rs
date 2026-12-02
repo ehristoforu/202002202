@@ -115,6 +115,23 @@ impl Tabs {
         true
     }
 
+    /// Move a tab to a zero-based position, keeping pinned tabs first.
+    pub fn move_to(&mut self, id: TabId, index: usize) -> bool {
+        let Some(from) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return false;
+        };
+        let tab = self.tabs.remove(from);
+        let pinned = tab.pinned;
+        let pinned_count = self.tabs.iter().take_while(|tab| tab.pinned).count();
+        let target = if pinned {
+            index.min(pinned_count)
+        } else {
+            index.max(pinned_count).min(self.tabs.len())
+        };
+        self.tabs.insert(target, tab);
+        true
+    }
+
     pub fn active(&self) -> Option<TabId> {
         self.active
     }
@@ -332,6 +349,17 @@ mod tests {
         tabs.add_full("https://secret.example/", "Secret", true, false);
         assert_eq!(tabs.len(), 2);
         assert_eq!(tabs.session().tabs.len(), 1);
+    }
+
+    #[test]
+    fn move_keeps_pinned_tabs_first() {
+        let mut tabs = Tabs::new();
+        let first = tabs.add("https://a.example/", "A");
+        let second = tabs.add("https://b.example/", "B");
+        assert!(tabs.set_pinned(second, true));
+        assert!(tabs.move_to(first, 0));
+        let order: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
+        assert_eq!(order, vec![second, first]);
     }
 
     #[test]

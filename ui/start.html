@@ -91,6 +91,27 @@
       input::placeholder {
         color: var(--muted);
       }
+      .sites {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+        margin-top: 14px;
+      }
+      .sites a {
+        overflow: hidden;
+        padding: 9px 11px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        color: var(--text);
+        font-size: 12px;
+        text-decoration: none;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        transition: background-color 120ms ease;
+      }
+      .sites a:hover {
+        background: var(--field);
+      }
       p {
         margin: 18px 0 0;
         color: var(--muted);
@@ -113,6 +134,7 @@
       <form action="{{engine}}" method="get">
         <input name="q" type="search" placeholder="{{placeholder}}" autocomplete="off" autofocus>
       </form>
+      <div class="sites">{{topsites}}</div>
       <p>{{hint}}</p>
     </main>
   </body>

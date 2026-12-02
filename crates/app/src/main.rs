@@ -73,6 +73,18 @@ enum UserEvent {
     },
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SiteInfo {
+    url: String,
+    secure: bool,
+    private: bool,
+    zoom: f64,
+    live_tabs: usize,
+    memory_mb: u64,
+    engine: &'static str,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DownloadView {
@@ -94,6 +106,7 @@ struct TabView {
     muted: bool,
     pinned: bool,
     private: bool,
+    split: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -114,6 +127,7 @@ struct UiState {
     language: &'static str,
     fullscreen: bool,
     private: bool,
+    split: Option<TabId>,
 }
 
 struct Browser {
@@ -141,6 +155,7 @@ struct Browser {
     user_scripts: Vec<String>,
     closed: Vec<(String, String)>,
     fullscreen: bool,
+    split: Option<TabId>,
     last_action: Instant,
 }
 
@@ -211,6 +226,7 @@ impl Browser {
             user_scripts,
             closed: Vec::new(),
             fullscreen: false,
+            split: None,
             last_action: Instant::now(),
         };
 
@@ -266,6 +282,7 @@ impl Browser {
         let block_autoplay = self.profile.settings.block_autoplay;
         let muted = self.tabs.get(id).is_some_and(|tab| tab.muted);
         let private = self.tabs.get(id).is_some_and(|tab| tab.private);
+        let top_sites = self.top_sites();
         let user_scripts = if self.profile.settings.user_scripts {
             self.user_scripts.clone()
         } else {
@@ -346,6 +363,7 @@ impl Browser {
             builder.with_html(start_page(
                 self.profile.settings.search_engine,
                 self.profile.settings.language,
+                &top_sites,
             ))
         } else {
             builder.with_url(&url)
@@ -562,6 +580,15 @@ impl Browser {
             IpcCommand::ToggleReader => self.toggle_reader(),
             IpcCommand::TogglePin { id } => self.toggle_pin(id),
             IpcCommand::DuplicateTab => self.duplicate_tab(),
+            IpcCommand::MoveTab { id, index } => {
+                if self.tabs.move_to(id, index) {
+                    self.push_state();
+                    self.save_session();
+                }
+            }
+            IpcCommand::ToggleSplit => self.toggle_split(),
+            IpcCommand::OpenDownload { path, folder } => self.open_download(&path, folder),
+            IpcCommand::ImportBookmarks => self.import_bookmarks(),
             IpcCommand::Suggest { query } => self.suggest(&query),
             IpcCommand::UiReady => eprintln!("zolt: ui script ready"),
             IpcCommand::UiError { message } => {
@@ -607,6 +634,9 @@ impl Browser {
             "history" => self.open_panel(PanelKind::History),
             "downloads" => self.open_panel(PanelKind::Downloads),
             "settings" => self.open_panel(PanelKind::Settings),
+            "site" => self.open_panel(PanelKind::Site),
+            "split" => self.toggle_split(),
+            "importBookmarks" => self.import_bookmarks(),
             "toggleBookmark" => self.toggle_bookmark(),
             "zoomIn" => self.zoom_by(0.1),
             "zoomOut" => self.zoom_by(-0.1),
@@ -685,6 +715,95 @@ impl Browser {
         self.open_tab_with(&url, &title, private);
     }
 
+    fn toggle_split(&mut self) {
+        if self.split.take().is_some() {
+            self.apply_bounds();
+            self.show_active();
+            self.push_state();
+            return;
+        }
+        let active = self.tabs.active();
+        let Some(other) = self.tabs.ids().into_iter().find(|id| Some(*id) != active) else {
+            self.push_call("toast", &"splitNeedsTab");
+            return;
+        };
+        self.wake_tab(other);
+        self.split = Some(other);
+        self.apply_bounds();
+        self.show_active();
+        self.push_state();
+    }
+
+    fn open_download(&self, path: &str, folder: bool) {
+        let Some(dir) = self.profile.download_dir() else {
+            return;
+        };
+        let Ok(target) = std::fs::canonicalize(path) else {
+            return;
+        };
+        let Ok(root) = std::fs::canonicalize(&dir) else {
+            return;
+        };
+        if !target.starts_with(&root) {
+            return;
+        }
+        let target = if folder {
+            target.parent().unwrap_or(&target).to_path_buf()
+        } else {
+            target
+        };
+
+        #[cfg(target_os = "linux")]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(&target).spawn();
+        }
+        #[cfg(windows)]
+        {
+            if folder {
+                let _ = std::process::Command::new("explorer").arg(&target).spawn();
+            } else {
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", ""])
+                    .arg(&target)
+                    .spawn();
+            }
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            let _ = (target, folder);
+        }
+    }
+
+    fn import_bookmarks(&mut self) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        let mut found = Vec::new();
+        for path in bookmark_sources() {
+            let Ok(text) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            collect_bookmarks(&value, &mut found);
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut imported = 0usize;
+        for (title, url) in found {
+            if !seen.insert(url.clone()) {
+                continue;
+            }
+            if storage.add_bookmark(&url, &title).unwrap_or(false) {
+                imported += 1;
+            }
+        }
+        self.push_call("importDone", &imported);
+        if self.panel == Some(PanelKind::Bookmarks) {
+            self.load_panel(PanelKind::Bookmarks);
+        }
+    }
+
     fn toggle_pin(&mut self, id: TabId) {
         let pinned = self.tabs.get(id).is_some_and(|tab| tab.pinned);
         if self.tabs.set_pinned(id, !pinned) {
@@ -727,6 +846,30 @@ impl Browser {
             return;
         };
         let _ = view.evaluate_script("window.__zoltReaderToggle && window.__zoltReaderToggle();");
+    }
+
+    fn top_sites(&self) -> Vec<(String, String)> {
+        let Some(storage) = &self.storage else {
+            return Vec::new();
+        };
+        let Ok(history) = storage.history(200) else {
+            return Vec::new();
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut sites = Vec::new();
+        for entry in history {
+            if !entry.url.starts_with("https://") {
+                continue;
+            }
+            if !seen.insert(entry.url.clone()) {
+                continue;
+            }
+            sites.push((entry.title, entry.url));
+            if sites.len() == 6 {
+                break;
+            }
+        }
+        sites
     }
 
     fn suggest(&self, query: &str) {
@@ -772,6 +915,9 @@ impl Browser {
             AddressTarget::Url(url) => url,
             AddressTarget::Search(query) => search_url(&query, self.profile.settings.search_engine),
         };
+        if self.profile.settings.https_only && url.starts_with("http://") {
+            url.replace_range(..4, "https");
+        }
         if self.profile.settings.strip_tracking_params {
             url = zolt_adblock::strip_tracking_params(&url);
         }
@@ -906,7 +1052,8 @@ impl Browser {
         let active = self.tabs.active();
         let visible = self.panel.is_none() && !self.fullscreen;
         for (id, view) in &self.views {
-            let _ = view.set_visible(visible && Some(*id) == active);
+            let shown = Some(*id) == active || self.split == Some(*id);
+            let _ = view.set_visible(visible && shown);
         }
         if visible && let Some(view) = active.and_then(|id| self.views.get(&id)) {
             let _ = view.focus();
@@ -951,6 +1098,25 @@ impl Browser {
             PanelKind::Downloads => self.push_downloads(),
             PanelKind::Settings => self.push_call("settings", &self.profile.settings),
             PanelKind::Menu => self.push_state(),
+            PanelKind::Site => {
+                let active = self.tabs.active_tab();
+                let info = SiteInfo {
+                    url: active.map(|tab| tab.url.clone()).unwrap_or_default(),
+                    secure: active.is_some_and(|tab| tab.url.starts_with("https://")),
+                    private: active.is_some_and(|tab| tab.private),
+                    zoom: active
+                        .and_then(|tab| self.zooms.get(&tab.id).copied())
+                        .unwrap_or(1.0),
+                    live_tabs: self.views.len(),
+                    memory_mb: process_memory_mb(),
+                    engine: if cfg!(windows) {
+                        "WebView2"
+                    } else {
+                        "WebKitGTK"
+                    },
+                };
+                self.push_call("site", &info);
+            }
         }
     }
 
@@ -1182,6 +1348,7 @@ impl Browser {
                     muted: tab.muted,
                     pinned: tab.pinned,
                     private: tab.private,
+                    split: self.split == Some(tab.id),
                 })
                 .collect(),
             active_id: self.tabs.active(),
@@ -1191,6 +1358,7 @@ impl Browser {
             language: self.profile.settings.language.as_str(),
             fullscreen: self.fullscreen,
             private: active.is_some_and(|tab| tab.private),
+            split: self.split,
         }
     }
 
@@ -1261,10 +1429,62 @@ impl Browser {
 
         let _ = self.ui.set_visible(true);
         let _ = self.ui.set_bounds(ui_bounds);
+
         let active = self.tabs.active();
+        let split = self
+            .split
+            .filter(|id| self.panel.is_none() && Some(*id) != active);
+        let layout = content_rect(size.width, size.height, zolt_core::layout::CHROME_HEIGHT);
+        if self.find_open {
+            // Keep the split geometry inside the area below the find bar.
+            let top = zolt_core::layout::CHROME_HEIGHT + FINDBAR_HEIGHT;
+            let height = (size.height - top).max(0.0);
+            let half = (size.width / 2.0).floor();
+            let left = to_wry_rect(LayoutRect::new(0.0, top, half, height));
+            let right = to_wry_rect(LayoutRect::new(
+                half + 1.0,
+                top,
+                size.width - half - 1.0,
+                height,
+            ));
+            for (id, view) in &self.views {
+                let bounds = if Some(*id) == active {
+                    left
+                } else if Some(*id) == split {
+                    right
+                } else {
+                    content_bounds
+                };
+                let _ = view.set_bounds(bounds);
+                let _ = view.set_visible(
+                    self.panel.is_none() && (Some(*id) == active || Some(*id) == split),
+                );
+            }
+            return;
+        }
+
         for (id, view) in &self.views {
-            let _ = view.set_bounds(content_bounds);
-            let _ = view.set_visible(self.panel.is_none() && Some(*id) == active);
+            let bounds = if split.is_some() && Some(*id) == active {
+                to_wry_rect(LayoutRect::new(
+                    layout.x,
+                    layout.y,
+                    (layout.width / 2.0).floor(),
+                    layout.height,
+                ))
+            } else if split == Some(*id) {
+                let half = (layout.width / 2.0).floor();
+                to_wry_rect(LayoutRect::new(
+                    layout.x + half + 1.0,
+                    layout.y,
+                    layout.width - half - 1.0,
+                    layout.height,
+                ))
+            } else {
+                content_bounds
+            };
+            let _ = view.set_bounds(bounds);
+            let _ = view
+                .set_visible(self.panel.is_none() && (Some(*id) == active || Some(*id) == split));
         }
     }
 
@@ -1373,7 +1593,7 @@ fn ui_locale(language: Language) -> &'static str {
     }
 }
 
-fn start_page(engine: SearchEngine, language: Language) -> String {
+fn start_page(engine: SearchEngine, language: Language, sites: &[(String, String)]) -> String {
     let lang = ui_locale(language);
     let (title, browser, placeholder, hint) = if lang == "ru" {
         (
@@ -1390,6 +1610,17 @@ fn start_page(engine: SearchEngine, language: Language) -> String {
             "<kbd>Ctrl</kbd>+<kbd>K</kbd> opens the command menu. <kbd>Ctrl</kbd>+<kbd>L</kbd> focuses the address bar.",
         )
     };
+    let sites = sites
+        .iter()
+        .map(|(title, url)| {
+            let label = if title.trim().is_empty() { url } else { title };
+            format!(
+                "<a href=\"{}\">{}</a>",
+                escape_html(url),
+                escape_html(label)
+            )
+        })
+        .collect::<String>();
     assets::START_PAGE
         .replace("{{engine}}", engine.base_url())
         .replace("{{lang}}", lang)
@@ -1397,6 +1628,16 @@ fn start_page(engine: SearchEngine, language: Language) -> String {
         .replace("{{browser}}", browser)
         .replace("{{placeholder}}", placeholder)
         .replace("{{hint}}", hint)
+        .replace("{{topsites}}", &sites)
+}
+
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 fn shortcut_script() -> &'static str {
@@ -1545,6 +1786,66 @@ fn media_script(block_autoplay: bool, muted: bool) -> String {
 
 fn mute_script(muted: bool) -> String {
     format!("window.__zoltMuted = {muted}; window.__zoltApplyMute && window.__zoltApplyMute();")
+}
+
+fn bookmark_sources() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+
+    #[cfg(target_os = "linux")]
+    {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return paths;
+        };
+        for relative in [
+            ".config/google-chrome/Default/Bookmarks",
+            ".config/chromium/Default/Bookmarks",
+            ".config/microsoft-edge/Default/Bookmarks",
+            ".config/BraveSoftware/Brave-Browser/Default/Bookmarks",
+        ] {
+            paths.push(home.join(relative));
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+            return paths;
+        };
+        for relative in [
+            "Google/Chrome/User Data/Default/Bookmarks",
+            "Microsoft/Edge/User Data/Default/Bookmarks",
+            "BraveSoftware/Brave-Browser/User Data/Default/Bookmarks",
+        ] {
+            paths.push(base.join(relative));
+        }
+    }
+
+    paths
+}
+
+fn collect_bookmarks(value: &serde_json::Value, out: &mut Vec<(String, String)>) {
+    match value {
+        serde_json::Value::Object(object) => {
+            if object.get("type").and_then(|value| value.as_str()) == Some("url")
+                && let (Some(name), Some(url)) = (
+                    object.get("name").and_then(|value| value.as_str()),
+                    object.get("url").and_then(|value| value.as_str()),
+                )
+                && url.starts_with("http")
+            {
+                out.push((name.to_owned(), url.to_owned()));
+            }
+            for child in object.values() {
+                collect_bookmarks(child, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_bookmarks(item, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn file_name(url: &str) -> String {

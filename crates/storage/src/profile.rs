@@ -63,6 +63,8 @@ pub struct Settings {
     pub user_scripts: bool,
     pub theme: Theme,
     pub language: Language,
+    /// Upgrade typed http:// addresses to https://.
+    pub https_only: bool,
 }
 
 impl Default for Settings {
@@ -79,6 +81,7 @@ impl Default for Settings {
             user_scripts: true,
             theme: Theme::System,
             language: Language::Auto,
+            https_only: true,
         }
     }
 }

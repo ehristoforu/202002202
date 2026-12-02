@@ -122,6 +122,22 @@
       close: "Close",
       backToPage: "Back to page",
       settingsNote: "Tracker and autoplay changes apply to newly opened pages. User scripts apply to new tabs.",
+      httpsOnly: "Upgrade addresses to HTTPS",
+      importBookmarks: "Import bookmarks",
+      imported: (n) => `Imported ${n} bookmarks`,
+      importNone: "No Chrome, Edge or Brave bookmarks found",
+      site: "Site information",
+      split: "Split view",
+      splitNeedsTab: "Open another tab to use split view",
+      connection: "Connection",
+      secure: "Secure HTTPS",
+      insecure: "Not secure",
+      engine: "Rendering engine",
+      memory: "Memory",
+      liveTabsLabel: "Live tabs",
+      open: "Open",
+      showFolder: "Show folder",
+
       tabCount: (n) => `${n} tabs`,
     },
     ru: {
@@ -192,6 +208,22 @@
       close: "Закрыть",
       backToPage: "Вернуться к странице",
       settingsNote: "Блокировка трекеров и автозапуск применяются к новым страницам. Скрипты — к новым вкладкам.",
+      httpsOnly: "Открывать адреса через HTTPS",
+      importBookmarks: "Импорт закладок",
+      imported: (n) => `Импортировано закладок: ${n}`,
+      importNone: "Закладки Chrome, Edge или Brave не найдены",
+      site: "Информация о сайте",
+      split: "Разделённый экран",
+      splitNeedsTab: "Откройте вторую вкладку для разделённого экрана",
+      connection: "Соединение",
+      secure: "Защищённый HTTPS",
+      insecure: "Не защищено",
+      engine: "Движок",
+      memory: "Память",
+      liveTabsLabel: "Живых вкладок",
+      open: "Открыть",
+      showFolder: "Показать папку",
+
       tabCount: (n) => `${n} вкладок`,
     },
   };
@@ -203,6 +235,7 @@
   let historyEntries = [];
   let downloads = [];
   let suggestions = [];
+  let siteInfo = null;
   let language = "en";
   let locale = "en";
   let lastOrder = "";
@@ -318,6 +351,25 @@
     });
 
     element.append(icon, title, close);
+    element.draggable = true;
+    element.addEventListener("dragstart", (event) => {
+      event.dataTransfer.setData("text/plain", String(tab.id));
+      event.dataTransfer.effectAllowed = "move";
+      element.classList.add("dragging");
+    });
+    element.addEventListener("dragend", () => element.classList.remove("dragging"));
+    element.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+    });
+    element.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const dragged = Number(event.dataTransfer.getData("text/plain"));
+      const index = (state.tabs || []).findIndex((item) => item.id === tab.id);
+      if (dragged && dragged !== tab.id && index >= 0) {
+        send({ type: "moveTab", id: dragged, index });
+      }
+    });
     element.addEventListener("click", () => send({ type: "activateTab", id: tab.id }));
     element.addEventListener("auxclick", (event) => {
       if (event.button === 1) {
@@ -339,7 +391,8 @@
       "tab" +
       (tab.id === activeId ? " active" : "") +
       (tab.sleeping ? " sleeping" : "") +
-      (tab.private ? " private" : "");
+      (tab.private ? " private" : "") +
+      (tab.split ? " split" : "");
     if (element.className !== classes) {
       element.className = classes;
     }
@@ -395,6 +448,7 @@
     downloads: "downloads",
     settings: "settings",
     menu: "menu",
+    site: "site",
   };
 
   function setPanel(kind) {
@@ -436,9 +490,43 @@
       renderMenu();
     } else if (panelKind === "settings") {
       renderSettings();
+    } else if (panelKind === "site") {
+      renderSite();
     } else {
       renderList();
     }
+  }
+
+  function renderSite() {
+    const info = siteInfo || {};
+    const list = document.createElement("div");
+    list.className = "settings";
+    const rows = [
+      [t("connection"), info.secure ? t("secure") : t("insecure")],
+      [t("engine"), info.engine || "WebKitGTK"],
+      [t("memory"), `${info.memoryMb || 0} MB`],
+      [t("liveTabsLabel"), String(info.liveTabs || 0)],
+      ["Zoom", `${Math.round((info.zoom || 1) * 100)}%`],
+    ];
+    for (const [label, value] of rows) {
+      const row = document.createElement("div");
+      row.className = "setting";
+      const left = document.createElement("span");
+      left.textContent = label;
+      const right = document.createElement("span");
+      right.textContent = value;
+      right.style.color = "var(--muted)";
+      row.append(left, right);
+      list.append(row);
+    }
+    const url = document.createElement("p");
+    url.className = "empty";
+    url.style.margin = "0";
+    url.style.textAlign = "left";
+    url.style.wordBreak = "break-all";
+    url.textContent = info.url || "";
+    list.prepend(url);
+    panelBody.replaceChildren(list);
   }
 
   function filterValue() {
@@ -486,7 +574,19 @@
       list.append(empty);
     }
 
+    let lastDay = "";
     for (const item of filtered) {
+      if (panelKind === "history") {
+        const day = new Date(item.visitedAt * 1000).toDateString();
+        if (day !== lastDay) {
+          lastDay = day;
+          const heading = document.createElement("div");
+          heading.className = "menu-section";
+          heading.style.margin = "18px 0 4px";
+          heading.textContent = day;
+          list.append(heading);
+        }
+      }
       if (panelKind === "downloads") {
         const entry = document.createElement("div");
         entry.className = "entry";
@@ -501,6 +601,26 @@
         meta.className = "entry-meta";
         meta.textContent = !item.done ? t("downloading") : item.ok ? t("saved") : t("failed");
         entry.append(title, url, meta);
+        if (item.done && item.path) {
+          const actions = document.createElement("div");
+          actions.className = "entry-actions";
+          const open = document.createElement("button");
+          open.className = "button ghost";
+          open.type = "button";
+          open.textContent = t("open");
+          open.addEventListener("click", () => {
+            send({ type: "openDownload", path: item.path, folder: false });
+          });
+          const folder = document.createElement("button");
+          folder.className = "button ghost";
+          folder.type = "button";
+          folder.textContent = t("showFolder");
+          folder.addEventListener("click", () => {
+            send({ type: "openDownload", path: item.path, folder: true });
+          });
+          actions.append(open, folder);
+          entry.append(actions);
+        }
         list.append(entry);
         continue;
       }
@@ -577,12 +697,21 @@
       ["print", "print", "print"],
       ["devTools", "devtools", "devtools"],
       ["toggleFullscreen", "fullscreen", "fullscreen"],
+      ["toggleSplit", "split", "duplicate"],
+      ["site", "site", "settings"],
+      ["importBookmarks", "importBookmarks", "downloads"],
       ["settings", "settings", "settings"],
     ];
   }
 
   function runMenuAction(type, id) {
-    if (type === "bookmarks" || type === "history" || type === "downloads" || type === "settings") {
+    if (
+      type === "bookmarks" ||
+      type === "history" ||
+      type === "downloads" ||
+      type === "settings" ||
+      type === "site"
+    ) {
       showPanel(type);
       return;
     }
@@ -818,6 +947,7 @@
         settingRow(t("blockTrackers"), null, switchControl("set-trackers", current.blockTrackers)),
         settingRow(t("stripParams"), null, switchControl("set-strip", current.stripTrackingParams)),
         settingRow(t("dnt"), null, switchControl("set-dnt", current.doNotTrack)),
+        settingRow(t("httpsOnly"), null, switchControl("set-https", current.httpsOnly)),
       ]),
       group(t("performance"), [
         settingRow(t("autoplay"), null, switchControl("set-autoplay", current.blockAutoplay)),
@@ -858,6 +988,7 @@
       blockTrackers: value("set-trackers").checked,
       stripTrackingParams: value("set-strip").checked,
       doNotTrack: value("set-dnt").checked,
+      httpsOnly: value("set-https").checked,
       blockAutoplay: value("set-autoplay").checked,
       userScripts: value("set-scripts").checked,
       restoreSession: value("set-restore").checked,
@@ -982,6 +1113,15 @@
       if (panelKind === "menu") {
         renderMenu();
       }
+    },
+    site(info) {
+      siteInfo = info || null;
+      if (panelKind === "site") {
+        renderPanel();
+      }
+    },
+    importDone(count) {
+      showToast(count > 0 ? t("imported", count) : t("importNone"));
     },
     focusFind() {
       findVisible = true;
