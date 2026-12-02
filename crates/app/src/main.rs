@@ -1437,9 +1437,9 @@ fn app_icon() -> Option<Icon> {
             }
             let index = ((y * SIZE + x) * 4) as usize;
             let z = (x as f64 - 18.0).abs() < 14.0
-                && ((y >= 18 && y <= 24)
-                    || (y >= 40 && y <= 46)
-                    || ((y > 24 && y < 40) && (x as i32 - (46 - (y as i32 - 24))).abs() < 4));
+                && ((18..=24).contains(&y)
+                    || (40..=46).contains(&y)
+                    || ((24..40).contains(&y) && (x as i32 - (46 - (y as i32 - 24))).abs() < 4));
             let value = if z { 245 } else { 12 };
             rgba[index] = value;
             rgba[index + 1] = value;
