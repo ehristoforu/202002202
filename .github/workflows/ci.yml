@@ -110,7 +110,9 @@ jobs:
             exit 1
           fi
           grep -q "zolt: ui ready" smoke.log || { echo "trusted UI did not load"; exit 1; }
+          grep -q "zolt: ui script ready" smoke.log || { echo "trusted UI IPC did not work"; exit 1; }
           grep -q "zolt: page loaded" smoke.log || { echo "content webview did not load"; exit 1; }
+          if grep -q "zolt: ui error" smoke.log; then echo "trusted UI raised an error"; exit 1; fi
           test -f smoke-profile/settings.json || { echo "settings were not persisted"; exit 1; }
           test -f smoke-profile/session.json || { echo "session was not persisted"; exit 1; }
           test -f smoke-profile/zolt.db || { echo "SQLite storage was not created"; exit 1; }
@@ -168,7 +170,9 @@ jobs:
             exit 1
           fi
           grep -q "zolt: ui ready" smoke.log || { echo "trusted UI did not load"; exit 1; }
+          grep -q "zolt: ui script ready" smoke.log || { echo "trusted UI IPC did not work"; exit 1; }
           grep -q "zolt: page loaded" smoke.log || { echo "content webview did not load"; exit 1; }
+          if grep -q "zolt: ui error" smoke.log; then echo "trusted UI raised an error"; exit 1; fi
           test -f smoke-profile/settings.json || { echo "settings were not persisted"; exit 1; }
           test -f smoke-profile/session.json || { echo "session was not persisted"; exit 1; }
           test -f smoke-profile/zolt.db || { echo "SQLite storage was not created"; exit 1; }

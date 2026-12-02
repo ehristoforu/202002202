@@ -25,4 +25,6 @@ pub enum IpcCommand {
     ToggleBookmark,
     ClearHistory,
     OpenUrl { url: String },
+    UiReady,
+    UiError { message: String },
 }

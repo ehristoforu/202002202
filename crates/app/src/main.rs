@@ -291,6 +291,11 @@ impl Browser {
             IpcCommand::ToggleBookmark => self.toggle_bookmark(),
             IpcCommand::ClearHistory => self.clear_history(),
             IpcCommand::OpenUrl { url } => self.open_url(&url),
+            IpcCommand::UiReady => eprintln!("zolt: ui script ready"),
+            IpcCommand::UiError { message } => {
+                let message: String = message.chars().take(512).collect();
+                eprintln!("zolt: ui error: {message}");
+            }
         }
     }
 

@@ -31,6 +31,10 @@
     bridge.postMessage(JSON.stringify(command));
   }
 
+  window.addEventListener("error", (event) => {
+    send({ type: "uiError", message: String(event.message || "unknown") });
+  });
+
   function tabTitle(tab) {
     if (tab.title && tab.title.trim()) {
       return tab.title;
@@ -223,4 +227,6 @@
     renderPanel();
     send({ type: "clearHistory" });
   });
+
+  send({ type: "uiReady" });
 })();

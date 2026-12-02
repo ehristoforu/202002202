@@ -5,8 +5,9 @@ A lightweight, memory-conscious desktop browser for Windows 11 and Linux
 on Windows, WebKitGTK 4.1 on Linux. An optional original C++ engine is a later
 milestone and never blocks the system-engine build.
 
-Status: **M1 — minimal browser**. One window, a trusted UI webview, one content
-webview, address bar and back/forward/reload. Multiple tabs arrive in M2.
+Status: **M2 — browser core**. Multiple tabs, per-tab webviews, session restore,
+JSON settings, SQLite history and bookmarks. Tab sleeping and the live-tab cap
+arrive in M3.
 
 ## Rules that shape the code
 
@@ -20,19 +21,44 @@ webview, address bar and back/forward/reload. Multiple tabs arrive in M2.
 - Keep the workspace small. Crates are added when their milestone starts, not
   before.
 
+## What works
+
+- Multiple tabs, per-tab webviews, tab strip, new/close/activate.
+- Session restore of open tabs and the active tab.
+- JSON settings (`settings.json`): search engine and session restore.
+- SQLite history and bookmarks (`zolt.db`).
+- Address bar, search fallback, back/forward/reload, bookmarks star.
+- Bookmarks and history panels. History records committed http(s) pages.
+
 ## Layout
 
 ```text
-crates/core     pure logic: address resolution, viewport geometry, tab policy
-crates/app      entry point, event loop, window, platform glue
-ui/             trusted browser UI assets (M1)
+crates/core     pure logic: address, navigation, geometry, tab model, session
+crates/engine   Tao/Wry platform surface (Windows child webviews, GTK Fixed)
+crates/storage  profile JSON, settings, session, SQLite history/bookmarks
+crates/app      entry point, event loop, window, IPC, UI wiring
+ui/             trusted browser UI assets
 docs/           architecture and reference notes
 tests/          integration and compatibility tests
 examples/       local reference checkouts, ignored by Git
 ```
 
-`storage`, `adblock`, `extensions` and `engine` crates are introduced by the
-milestone that needs them. `native/zolt-engine` is introduced in M9.
+`adblock` and `extensions` crates are introduced by their milestones.
+`native/zolt-engine` is introduced in M9.
+
+## Profile data
+
+| Platform | Default directory |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/zolt` or `~/.config/zolt` |
+| Windows | `%LOCALAPPDATA%\Zolt` |
+
+Set `ZOLT_PROFILE_DIR` for portable mode. Files:
+
+- `settings.json` — search engine (`duckDuckGo`, `google`, `bing`, `brave`) and
+  `restoreSession`.
+- `session.json` — open tab URLs, titles and active tab.
+- `zolt.db` — SQLite history and bookmarks, WAL mode.
 
 ## Building
 
