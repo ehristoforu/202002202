@@ -4,6 +4,25 @@ use serde::{Deserialize, Serialize};
 use zolt_core::address::SearchEngine;
 use zolt_core::tab::Session;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -13,6 +32,17 @@ pub struct Settings {
     pub max_live_tabs: usize,
     /// Background tabs sleep after this many seconds. Zero disables idle sleep.
     pub sleep_after_seconds: u64,
+    /// Block top-level navigations to known tracker hosts.
+    pub block_trackers: bool,
+    /// Strip utm_* and click identifiers from navigations.
+    pub strip_tracking_params: bool,
+    /// Send DNT and Sec-GPC request headers.
+    pub do_not_track: bool,
+    /// Reject media playback without a user gesture.
+    pub block_autoplay: bool,
+    /// Inject JavaScript files from the profile `extensions` directory.
+    pub user_scripts: bool,
+    pub theme: Theme,
 }
 
 impl Default for Settings {
@@ -22,6 +52,12 @@ impl Default for Settings {
             restore_session: true,
             max_live_tabs: 6,
             sleep_after_seconds: 300,
+            block_trackers: true,
+            strip_tracking_params: true,
+            do_not_track: true,
+            block_autoplay: true,
+            user_scripts: true,
+            theme: Theme::System,
         }
     }
 }
@@ -71,6 +107,46 @@ impl Profile {
 
     pub fn db_path(&self) -> Option<PathBuf> {
         self.dir.as_ref().map(|dir| dir.join("zolt.db"))
+    }
+
+    pub fn save_settings(&self) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        write_json(&dir.join("settings.json"), &self.settings);
+    }
+
+    /// Plain JavaScript files from `<profile>/extensions`, injected into every
+    /// content page. This is a user-script system, not WebExtensions.
+    pub fn user_scripts(&self) -> Vec<String> {
+        let Some(dir) = self.dir.as_ref().map(|dir| dir.join("extensions")) else {
+            return Vec::new();
+        };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "js"))
+            .collect();
+        paths.sort();
+        paths
+            .into_iter()
+            .take(16)
+            .filter_map(|path| {
+                let size = std::fs::metadata(&path).ok()?.len();
+                (size <= 64 * 1024)
+                    .then(|| std::fs::read_to_string(&path).ok())
+                    .flatten()
+            })
+            .collect()
+    }
+
+    pub fn download_dir(&self) -> Option<PathBuf> {
+        let dir = self.dir.as_ref()?.join("downloads");
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
     }
 
     pub fn load_session(&self) -> Option<Session> {

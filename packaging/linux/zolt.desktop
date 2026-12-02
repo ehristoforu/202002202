@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Zolt
+Comment=Lightweight browser built on the system webview
+Exec=zolt %U
+Icon=zolt
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true

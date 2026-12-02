@@ -177,6 +177,22 @@ jobs:
           test -f smoke-profile/session.json || { echo "session was not persisted"; exit 1; }
           test -f smoke-profile/zolt.db || { echo "SQLite storage was not created"; exit 1; }
 
+  native-engine:
+    name: native engine (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Configure
+        run: cmake -S native/zolt-engine -B native/zolt-engine/build
+      - name: Build
+        run: cmake --build native/zolt-engine/build --config Release
+      - name: Test
+        run: ctest --test-dir native/zolt-engine/build -C Release --output-on-failure
+
   build-windows:
     name: build (Windows 11 x64)
     runs-on: windows-latest

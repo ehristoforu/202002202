@@ -10,6 +10,7 @@ pub struct TabMeta {
     pub loading: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
+    pub muted: bool,
 }
 
 /// Ordered tab metadata. The app owns one webview per id; this is the single
@@ -46,6 +47,7 @@ impl Tabs {
             loading: false,
             can_go_back: false,
             can_go_forward: false,
+            muted: false,
         });
         self.active = Some(id);
         id
@@ -114,6 +116,7 @@ impl Tabs {
                     id: tab.id,
                     url: tab.url.clone(),
                     title: tab.title.clone(),
+                    muted: tab.muted,
                 })
                 .collect(),
             active: self.active,
@@ -138,6 +141,7 @@ impl Tabs {
                 loading: false,
                 can_go_back: false,
                 can_go_forward: false,
+                muted: tab.muted,
             });
         }
 
@@ -163,6 +167,8 @@ pub struct SessionTab {
     pub id: TabId,
     pub url: String,
     pub title: String,
+    #[serde(default)]
+    pub muted: bool,
 }
 
 #[cfg(test)]
@@ -222,11 +228,13 @@ mod tests {
                     id: 4,
                     url: "https://a.example/".into(),
                     title: "A".into(),
+                    muted: false,
                 },
                 SessionTab {
                     id: 7,
                     url: "https://b.example/".into(),
                     title: "B".into(),
+                    muted: false,
                 },
             ],
             active: Some(4),
@@ -245,16 +253,19 @@ mod tests {
                     id: 0,
                     url: "https://zero.example/".into(),
                     title: String::new(),
+                    muted: false,
                 },
                 SessionTab {
                     id: 2,
                     url: "https://a.example/".into(),
                     title: "A".into(),
+                    muted: false,
                 },
                 SessionTab {
                     id: 2,
                     url: "https://dup.example/".into(),
                     title: "Dup".into(),
+                    muted: false,
                 },
             ],
             active: Some(99),

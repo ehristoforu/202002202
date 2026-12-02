@@ -73,7 +73,7 @@ mod tests {
     #[test]
     fn active_tab_never_sleeps() {
         let now = Instant::now();
-        let live = [tab(1, 0, now), tab(2, 900, now)];
+        let live = [tab(1, 900, now), tab(2, 0, now)];
         let sleep = tabs_to_sleep(&live, Some(2), 10, Duration::from_secs(300), now);
         assert_eq!(sleep, vec![1]);
     }

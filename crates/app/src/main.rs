@@ -4,6 +4,7 @@ mod assets;
 mod ipc;
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -17,7 +18,7 @@ use wry::{
     NewWindowResponse, PageLoadEvent, PermissionResponse, Rect, WebContext, WebView,
     WebViewBuilder,
     dpi::{LogicalPosition, LogicalSize as WryLogicalSize},
-    http::Request,
+    http::{HeaderMap, HeaderValue, Request},
 };
 use zolt_core::{
     address::{AddressTarget, resolve_address, search_url},
@@ -27,7 +28,7 @@ use zolt_core::{
     tab::{TabId, Tabs},
 };
 use zolt_engine::Surface;
-use zolt_storage::{Bookmark, HistoryEntry, Profile, Storage};
+use zolt_storage::{Bookmark, HistoryEntry, Profile, Settings, Storage};
 
 use ipc::{IpcCommand, PanelKind};
 
@@ -40,15 +41,44 @@ const MAX_IPC_BYTES: usize = 8 * 1024;
 const MAX_ADDRESS_BYTES: usize = 4 * 1024;
 const MAX_SESSION_TABS: usize = 50;
 const TICK_INTERVAL: Duration = Duration::from_secs(15);
+const FINDBAR_HEIGHT: f64 = 40.0;
 
 #[derive(Debug)]
 enum UserEvent {
     Ipc(IpcCommand),
     UiLoaded,
-    UrlChanged { tab: TabId, url: String },
-    TitleChanged { tab: TabId, title: String },
-    LoadStarted { tab: TabId },
-    LoadFinished { tab: TabId },
+    UrlChanged {
+        tab: TabId,
+        url: String,
+    },
+    TitleChanged {
+        tab: TabId,
+        title: String,
+    },
+    LoadStarted {
+        tab: TabId,
+    },
+    LoadFinished {
+        tab: TabId,
+    },
+    DownloadStarted {
+        url: String,
+        path: Option<PathBuf>,
+    },
+    DownloadFinished {
+        url: String,
+        path: Option<PathBuf>,
+        ok: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadView {
+    url: String,
+    path: Option<String>,
+    done: bool,
+    ok: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,6 +89,8 @@ struct TabView {
     url: String,
     loading: bool,
     sleeping: bool,
+    zoom: f64,
+    muted: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -75,6 +107,7 @@ struct UiState {
     active_id: Option<TabId>,
     live_tabs: usize,
     memory_mb: u64,
+    theme: &'static str,
 }
 
 struct Browser {
@@ -95,12 +128,21 @@ struct Browser {
     storage: Option<Storage>,
     panel: Option<PanelKind>,
     ui_ready: bool,
+    find_open: bool,
     last_used: HashMap<TabId, Instant>,
+    zooms: HashMap<TabId, f64>,
+    downloads: Vec<DownloadView>,
+    user_scripts: Vec<String>,
 }
 
 impl Browser {
     fn new(window: Window, proxy: EventLoopProxy<UserEvent>) -> Result<Self, SurfaceError> {
         let profile = Profile::open();
+        let user_scripts = if profile.settings.user_scripts {
+            profile.user_scripts()
+        } else {
+            Vec::new()
+        };
         let storage = profile
             .db_path()
             .and_then(|path| match Storage::open(&path) {
@@ -153,7 +195,11 @@ impl Browser {
             storage,
             panel: None,
             ui_ready: false,
+            find_open: false,
             last_used: HashMap::new(),
+            zooms: HashMap::new(),
+            downloads: Vec::new(),
+            user_scripts,
         };
 
         let mut session = if browser.profile.settings.restore_session {
@@ -199,6 +245,19 @@ impl Browser {
 
     fn create_view(&mut self, id: TabId, url: &str) -> Result<(), SurfaceError> {
         let (_, content_bounds) = bounds(&self.window);
+        let url = if self.profile.settings.strip_tracking_params {
+            zolt_adblock::strip_tracking_params(url)
+        } else {
+            url.to_owned()
+        };
+        let block_trackers = self.profile.settings.block_trackers;
+        let block_autoplay = self.profile.settings.block_autoplay;
+        let muted = self.tabs.get(id).is_some_and(|tab| tab.muted);
+        let user_scripts = if self.profile.settings.user_scripts {
+            self.user_scripts.clone()
+        } else {
+            Vec::new()
+        };
 
         let nav_proxy = self.proxy.clone();
         let title_proxy = self.proxy.clone();
@@ -209,6 +268,10 @@ impl Browser {
             .with_visible(false)
             .with_navigation_handler(move |url| {
                 if !is_allowed_content_url(&url) {
+                    return false;
+                }
+                if block_trackers && zolt_adblock::is_tracker(&url) {
+                    eprintln!("zolt: blocked tracker {url}");
                     return false;
                 }
                 let _ = nav_proxy.send_event(UserEvent::UrlChanged { tab: id, url });
@@ -225,15 +288,46 @@ impl Browser {
                 let _ = load_proxy.send_event(event);
             })
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-            .with_permission_handler(|_| PermissionResponse::Deny);
+            .with_permission_handler(|_| PermissionResponse::Deny)
+            .with_initialization_script(media_script(block_autoplay, muted));
+
+        let builder = user_scripts.into_iter().fold(builder, |builder, script| {
+            builder.with_initialization_script(script)
+        });
+
+        let download_dir = self.profile.download_dir();
+        let started_proxy = self.proxy.clone();
+        let finished_proxy = self.proxy.clone();
+        let builder = builder
+            .with_download_started_handler(move |url, path| {
+                let Some(dir) = &download_dir else {
+                    let _ =
+                        started_proxy.send_event(UserEvent::DownloadStarted { url, path: None });
+                    return true;
+                };
+                let target = unique_path(&dir.join(file_name(&url)));
+                *path = target.clone();
+                let _ = started_proxy.send_event(UserEvent::DownloadStarted {
+                    url,
+                    path: Some(target),
+                });
+                true
+            })
+            .with_download_completed_handler(move |url, path, ok| {
+                let _ = finished_proxy.send_event(UserEvent::DownloadFinished { url, path, ok });
+            });
 
         let builder = if url.is_empty() {
             builder.with_html(assets::START_PAGE)
         } else {
-            builder.with_url(url)
+            builder.with_url(&url)
         };
 
         let view = self.surface.build(&self.window, builder)?;
+        let zoom = self.zooms.get(&id).copied().unwrap_or(1.0);
+        if (zoom - 1.0).abs() > f64::EPSILON {
+            let _ = view.zoom(zoom);
+        }
         self.views.insert(id, view);
         self.last_used.insert(id, Instant::now());
         Ok(())
@@ -362,6 +456,35 @@ impl Browser {
                 self.push_state();
                 self.save_session();
             }
+            UserEvent::DownloadStarted { url, path } => {
+                self.downloads.push(DownloadView {
+                    url,
+                    path: path.map(|path| path.display().to_string()),
+                    done: false,
+                    ok: false,
+                });
+                if self.panel == Some(PanelKind::Downloads) {
+                    self.push_downloads();
+                }
+            }
+            UserEvent::DownloadFinished { url, path, ok } => {
+                let path = path.map(|path| path.display().to_string());
+                if let Some(download) = self
+                    .downloads
+                    .iter_mut()
+                    .rev()
+                    .find(|download| download.url == url && !download.done)
+                {
+                    download.done = true;
+                    download.ok = ok;
+                    if path.is_some() {
+                        download.path = path;
+                    }
+                }
+                if self.panel == Some(PanelKind::Downloads) {
+                    self.push_downloads();
+                }
+            }
         }
     }
 
@@ -379,6 +502,34 @@ impl Browser {
             IpcCommand::ToggleBookmark => self.toggle_bookmark(),
             IpcCommand::ClearHistory => self.clear_history(),
             IpcCommand::OpenUrl { url } => self.open_url(&url),
+            IpcCommand::ZoomIn => self.zoom_by(0.1),
+            IpcCommand::ZoomOut => self.zoom_by(-0.1),
+            IpcCommand::ZoomReset => self.set_zoom(1.0),
+            IpcCommand::Find {
+                query,
+                forward,
+                first,
+            } => self.find(&query, forward, first),
+            IpcCommand::OpenFind => {
+                if !self.find_open {
+                    self.find_open = true;
+                    self.apply_bounds();
+                }
+            }
+            IpcCommand::CloseFind => {
+                if self.find_open {
+                    self.find_open = false;
+                    self.apply_bounds();
+                }
+            }
+            IpcCommand::ClearDownloads => {
+                self.downloads.clear();
+                if self.panel == Some(PanelKind::Downloads) {
+                    self.push_downloads();
+                }
+            }
+            IpcCommand::ToggleMute => self.toggle_mute(),
+            IpcCommand::UpdateSettings { settings } => self.update_settings(settings),
             IpcCommand::UiReady => eprintln!("zolt: ui script ready"),
             IpcCommand::UiError { message } => {
                 let message: String = message.chars().take(512).collect();
@@ -397,10 +548,13 @@ impl Browser {
         let Ok(target) = resolve_address(input) else {
             return;
         };
-        let url = match target {
+        let mut url = match target {
             AddressTarget::Url(url) => url,
             AddressTarget::Search(query) => search_url(&query, self.profile.settings.search_engine),
         };
+        if self.profile.settings.strip_tracking_params {
+            url = zolt_adblock::strip_tracking_params(&url);
+        }
 
         if let Some(meta) = self.tabs.get_mut(id) {
             meta.loading = true;
@@ -408,7 +562,15 @@ impl Browser {
         }
         self.wake_tab(id);
         if let Some(view) = self.views.get(&id) {
-            if view.load_url(&url).is_err()
+            let result = if self.profile.settings.do_not_track {
+                let mut headers = HeaderMap::new();
+                headers.insert("DNT", HeaderValue::from_static("1"));
+                headers.insert("Sec-GPC", HeaderValue::from_static("1"));
+                view.load_url_with_headers(&url, headers)
+            } else {
+                view.load_url(&url)
+            };
+            if result.is_err()
                 && let Some(meta) = self.tabs.get_mut(id)
             {
                 meta.loading = false;
@@ -531,22 +693,66 @@ impl Browser {
     }
 
     fn load_panel(&self, kind: PanelKind) {
-        let Some(storage) = &self.storage else {
-            self.push_call("bookmarks", &Vec::<Bookmark>::new());
-            self.push_call("history", &Vec::<HistoryEntry>::new());
+        match kind {
+            PanelKind::Bookmarks => {
+                match self.storage.as_ref().map(|storage| storage.bookmarks(500)) {
+                    Some(Ok(bookmarks)) => self.push_call("bookmarks", &bookmarks),
+                    Some(Err(error)) => eprintln!("zolt: cannot read bookmarks: {error}"),
+                    None => self.push_call("bookmarks", &Vec::<Bookmark>::new()),
+                }
+            }
+            PanelKind::History => match self.storage.as_ref().map(|storage| storage.history(300)) {
+                Some(Ok(history)) => self.push_call("history", &history),
+                Some(Err(error)) => eprintln!("zolt: cannot read history: {error}"),
+                None => self.push_call("history", &Vec::<HistoryEntry>::new()),
+            },
+            PanelKind::Downloads => self.push_downloads(),
+            PanelKind::Settings => self.push_call("settings", &self.profile.settings),
+        }
+    }
+
+    fn push_downloads(&self) {
+        self.push_call("downloads", &self.downloads);
+    }
+
+    fn zoom_by(&mut self, delta: f64) {
+        let current = self.current_zoom();
+        self.set_zoom(current + delta);
+    }
+
+    fn current_zoom(&self) -> f64 {
+        self.tabs
+            .active()
+            .and_then(|id| self.zooms.get(&id).copied())
+            .unwrap_or(1.0)
+    }
+
+    fn set_zoom(&mut self, zoom: f64) {
+        let Some(id) = self.tabs.active() else {
             return;
         };
-
-        match kind {
-            PanelKind::Bookmarks => match storage.bookmarks(500) {
-                Ok(bookmarks) => self.push_call("bookmarks", &bookmarks),
-                Err(error) => eprintln!("zolt: cannot read bookmarks: {error}"),
-            },
-            PanelKind::History => match storage.history(300) {
-                Ok(history) => self.push_call("history", &history),
-                Err(error) => eprintln!("zolt: cannot read history: {error}"),
-            },
+        let zoom = (zoom * 10.0).round() / 10.0;
+        let zoom = zoom.clamp(0.5, 2.0);
+        self.zooms.insert(id, zoom);
+        if let Some(view) = self.views.get(&id) {
+            let _ = view.zoom(zoom);
         }
+        self.push_state();
+    }
+
+    fn find(&mut self, query: &str, forward: bool, first: bool) {
+        let Some(view) = self.tabs.active().and_then(|id| self.views.get(&id)) else {
+            return;
+        };
+        let query: String = query.chars().take(256).collect();
+        let Ok(query) = serde_json::to_string(&query) else {
+            return;
+        };
+        let backwards = if forward { "false" } else { "true" };
+        let wrap = if first { "false" } else { "true" };
+        let script =
+            format!("window.find({query}, false, {backwards}, {wrap}, false, false, true);");
+        let _ = view.evaluate_script(&script);
     }
 
     fn open_url(&mut self, url: &str) {
@@ -579,6 +785,47 @@ impl Browser {
                 }
             }
             Err(error) => eprintln!("zolt: cannot update bookmark: {error}"),
+        }
+    }
+
+    fn toggle_mute(&mut self) {
+        let Some(id) = self.tabs.active() else {
+            return;
+        };
+        let Some(meta) = self.tabs.get_mut(id) else {
+            return;
+        };
+        meta.muted = !meta.muted;
+        let muted = meta.muted;
+        if let Some(view) = self.views.get(&id) {
+            let _ = view.evaluate_script(&mute_script(muted));
+        }
+        self.push_state();
+        self.save_session();
+    }
+
+    fn update_settings(&mut self, value: serde_json::Value) {
+        let Ok(mut next) = serde_json::from_value::<Settings>(value) else {
+            eprintln!("zolt: rejected invalid settings");
+            return;
+        };
+        next.max_live_tabs = next.max_live_tabs.clamp(2, 20);
+        next.sleep_after_seconds = next.sleep_after_seconds.min(24 * 60 * 60);
+        let scripts_changed = next.user_scripts != self.profile.settings.user_scripts;
+        self.profile.settings = next;
+        self.profile.save_settings();
+
+        if scripts_changed {
+            self.user_scripts = if self.profile.settings.user_scripts {
+                self.profile.user_scripts()
+            } else {
+                Vec::new()
+            };
+        }
+        self.enforce_cap();
+        self.push_state();
+        if self.panel == Some(PanelKind::Settings) {
+            self.load_panel(PanelKind::Settings);
         }
     }
 
@@ -680,11 +927,14 @@ impl Browser {
                     url: tab.url.clone(),
                     loading: tab.loading,
                     sleeping: !self.views.contains_key(&tab.id),
+                    zoom: self.zooms.get(&tab.id).copied().unwrap_or(1.0),
+                    muted: tab.muted,
                 })
                 .collect(),
             active_id: self.tabs.active(),
             live_tabs: self.views.len(),
             memory_mb: process_memory_mb(),
+            theme: self.profile.settings.theme.as_str(),
         }
     }
 
@@ -722,7 +972,7 @@ impl Browser {
             .inner_size()
             .to_logical::<f64>(self.window.scale_factor());
 
-        let chrome_height = if self.panel.is_some() {
+        let mut chrome_height = if self.panel.is_some() {
             (size.height * 0.55).clamp(
                 zolt_core::layout::CHROME_HEIGHT,
                 (size.height - 1.0).max(zolt_core::layout::CHROME_HEIGHT),
@@ -730,6 +980,9 @@ impl Browser {
         } else {
             zolt_core::layout::CHROME_HEIGHT
         };
+        if self.find_open {
+            chrome_height = (chrome_height + FINDBAR_HEIGHT).min((size.height - 1.0).max(1.0));
+        }
 
         let (ui_bounds, content_bounds) = rects(size.width, size.height, chrome_height);
         let _ = self.ui.set_bounds(ui_bounds);
@@ -819,6 +1072,76 @@ fn rects(width: f64, height: f64, chrome_height: f64) -> (Rect, Rect) {
         to_wry_rect(chrome_rect(width, height, chrome_height)),
         to_wry_rect(content_rect(width, height, chrome_height)),
     )
+}
+
+fn media_script(block_autoplay: bool, muted: bool) -> String {
+    format!(
+        "(() => {{
+  window.__zoltMuted = {muted};
+  const applyMute = () => {{
+    if (!window.__zoltMuted) return;
+    document.querySelectorAll('audio,video').forEach((media) => {{ media.muted = true; }});
+  }};
+  window.__zoltApplyMute = applyMute;
+  document.addEventListener('DOMContentLoaded', applyMute);
+  if ({block_autoplay} && !window.__zoltAutoplayGuard) {{
+    window.__zoltAutoplayGuard = true;
+    const nativePlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {{
+      const activation = navigator.userActivation;
+      if (activation && !activation.hasBeenActive) {{
+        return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'));
+      }}
+      return nativePlay.apply(this, arguments);
+    }};
+  }}
+}})();"
+    )
+}
+
+fn mute_script(muted: bool) -> String {
+    format!("window.__zoltMuted = {muted}; window.__zoltApplyMute && window.__zoltApplyMute();")
+}
+
+fn file_name(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let last = path.rsplit('/').next().unwrap_or("");
+    let name: String = last
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name.is_empty() || name == "." || name == ".." {
+        "download".to_owned()
+    } else {
+        name
+    }
+}
+
+fn unique_path(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_owned();
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("download");
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    for index in 1..1000 {
+        let candidate = match extension {
+            Some(extension) => path.with_file_name(format!("{stem} ({index}).{extension}")),
+            None => path.with_file_name(format!("{stem} ({index})")),
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    path.to_owned()
 }
 
 fn process_memory_mb() -> u64 {
