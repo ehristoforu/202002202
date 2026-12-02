@@ -5,10 +5,11 @@ A lightweight, memory-conscious desktop browser for Windows 11 and Linux
 on Windows, WebKitGTK 4.1 on Linux. An optional original C++ engine is a later
 milestone and never blocks the system-engine build.
 
-Status: **M10 — distribution**. Tabs, sleeping, history, bookmarks, downloads,
-find, zoom, settings, themes, tracker hygiene, media guards and user scripts
-work on the system webview. A native C++ engine skeleton builds in CI; the
-system webview remains the production engine.
+Status: **2.0 — monochrome desktop UI**. A strict black-and-white shell with
+SVG icons, English/Russian interface, command menu, reader view, private tabs,
+pinned/reopened/duplicated tabs, downloads, find, zoom, print, devtools and
+touchpad navigation gestures. The system webview remains the production engine.
+The native C++ Zolt Engine is still a tested skeleton, not a renderer.
 
 ## Rules that shape the code
 
@@ -24,20 +25,51 @@ system webview remains the production engine.
 
 ## What works
 
-- Multiple tabs, per-tab webviews, tab strip, new/close/activate.
+- Monochrome UI, inline SVG icons, light/dark/system themes, reduced-motion
+  support and animated but non-flickering tab updates.
+- English and Russian interface with automatic system-language detection.
+- Tabs: new, close, activate, pin, duplicate, reopen closed, cycle, jump by
+  number; private tabs use an incognito webview and are never persisted.
 - Sleeping tabs: idle background tabs and tabs above the live cap release
   their webviews and reload on activation.
-- Session restore of open tabs and the active tab.
-- JSON settings (`settings.json`) with a settings panel and light/dark/system
-  themes.
-- SQLite history and bookmarks (`zolt.db`), bookmarks star and panels.
-- Address bar, search fallback, back/forward/reload.
-- Find in page, per-tab zoom, downloads with a downloads panel.
+- Session restore of regular tabs, titles, mute state and pinned order.
+- Full-window panels for bookmarks, history, downloads, settings and the
+  command menu (`Ctrl+K`), so panels never resize page content.
+- Address bar, search fallback, back/forward/reload, bookmark star.
+- Find in page, per-tab zoom, downloads, print, developer tools, full screen.
+- Reader view that extracts the main article into a clean monochrome overlay.
+- Touchpad back/forward swipe and pinch zoom through the engine.
 - Tracker host blocking, tracking-parameter cleanup, DNT/Sec-GPC headers.
 - Autoplay guard and per-tab mute.
 - User scripts: `*.js` files in `<profile>/extensions`.
-- History records committed http(s) pages; downloads go to
-  `<profile>/downloads`.
+- SQLite history and bookmarks (`zolt.db`); private tabs skip history.
+- Downloads go to `<profile>/downloads`.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+T` / `Ctrl+W` | New / close tab |
+| `Ctrl+Shift+T` | Reopen closed tab |
+| `Ctrl+Shift+N` | New private tab |
+| `Ctrl+Tab`, `Ctrl+PageDown` | Next tab |
+| `Ctrl+Shift+Tab`, `Ctrl+PageUp` | Previous tab |
+| `Ctrl+1` … `Ctrl+8`, `Ctrl+9` | Jump to tab / last tab |
+| `Ctrl+L` | Focus address bar |
+| `Ctrl+R`, `F5` | Reload |
+| `Ctrl+F` | Find in page |
+| `Ctrl+K` | Command menu |
+| `Ctrl+D` | Bookmark page |
+| `Ctrl+H` / `Ctrl+Shift+B` | History / bookmarks |
+| `Ctrl+J` | Downloads |
+| `Ctrl+P` | Print |
+| `Ctrl+Shift+I`, `F12` | Developer tools |
+| `F9` | Reader view |
+| `F11` | Full screen |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+| `Alt+Left`, `Alt+Right` | Back / forward |
+
+Shortcuts work from page content as well as from the browser chrome.
 
 ## Layout
 
@@ -95,8 +127,8 @@ The release tarball contains `zolt`, `zolt.desktop`, `zolt.svg` and
 `install.sh`:
 
 ```sh
-tar -xzf zolt-1.0.0-linux-x86_64.tar.gz
-cd zolt-1.0.0-linux-x86_64
+tar -xzf zolt-2.0.0-linux-x86_64.tar.gz
+cd zolt-2.0.0-linux-x86_64
 ./install.sh
 ```
 

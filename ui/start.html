@@ -3,55 +3,117 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action {{engine}}"
+    >
     <title>New Tab</title>
     <style>
       :root {
         color-scheme: light dark;
+        --bg: #f4f4f5;
+        --text: #0a0a0b;
+        --muted: #6d6d73;
+        --line: #d6d6da;
+        --field: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b0b0c;
+          --text: #f2f2f3;
+          --muted: #8c8c93;
+          --line: #2a2a2e;
+          --field: #171719;
+        }
+      }
+      * {
+        box-sizing: border-box;
       }
       html,
       body {
         margin: 0;
         height: 100%;
-        background: #1b1d21;
-        color: #f0f2f5;
+        background: var(--bg);
+        color: var(--text);
       }
       body {
         display: grid;
         place-items: center;
-        font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, sans-serif;
+        padding: 32px;
+        font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
       main {
-        max-width: 560px;
-        padding: 40px;
-        text-align: center;
+        width: 100%;
+        max-width: 520px;
+      }
+      .mark {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 28px;
       }
       h1 {
-        margin: 0 0 8px;
-        font-size: 32px;
+        margin: 0;
+        font-size: 40px;
         font-weight: 650;
-        letter-spacing: -0.02em;
+        letter-spacing: -0.045em;
+      }
+      .mark span {
+        color: var(--muted);
+        font-size: 12px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+      form {
+        display: flex;
+        align-items: center;
+        height: 48px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--field);
+        transition: border-color 120ms ease;
+      }
+      form:focus-within {
+        border-color: var(--muted);
+      }
+      input {
+        flex: 1;
+        height: 100%;
+        padding: 0 16px;
+        border: 0;
+        background: transparent;
+        color: var(--text);
+        font: inherit;
+        font-size: 15px;
+        outline: none;
+      }
+      input::placeholder {
+        color: var(--muted);
       }
       p {
-        margin: 0;
-        color: #9aa0a8;
+        margin: 18px 0 0;
+        color: var(--muted);
+        font-size: 12px;
       }
-      @media (prefers-color-scheme: light) {
-        html,
-        body {
-          background: #f4f5f7;
-          color: #1b1d21;
-        }
-        p {
-          color: #6b7078;
-        }
+      kbd {
+        padding: 1px 5px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        font: 11px var(--mono, ui-monospace, monospace);
       }
     </style>
   </head>
   <body>
     <main>
-      <h1>Zolt</h1>
-      <p>Type an address or a search query in the bar above.</p>
+      <div class="mark">
+        <h1>Zolt</h1>
+        <span>Browser</span>
+      </div>
+      <form action="{{engine}}" method="get">
+        <input name="q" type="search" placeholder="Search the web" autocomplete="off" autofocus>
+      </form>
+      <p><kbd>Ctrl</kbd>+<kbd>K</kbd> opens the command menu. <kbd>Ctrl</kbd>+<kbd>L</kbd> focuses the address bar.</p>
     </main>
   </body>
 </html>

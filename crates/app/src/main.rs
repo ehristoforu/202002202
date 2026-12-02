@@ -21,7 +21,7 @@ use wry::{
     http::{HeaderMap, HeaderValue, Request},
 };
 use zolt_core::{
-    address::{AddressTarget, resolve_address, search_url},
+    address::{AddressTarget, SearchEngine, resolve_address, search_url},
     layout::{Rect as LayoutRect, chrome_rect, content_rect},
     memory::{LiveTab, tabs_to_sleep},
     navigation::{display_url, is_allowed_content_url, is_trusted_ui_url},
@@ -343,7 +343,7 @@ impl Browser {
             });
 
         let builder = if url.is_empty() {
-            builder.with_html(assets::START_PAGE)
+            builder.with_html(start_page(self.profile.settings.search_engine))
         } else {
             builder.with_url(&url)
         };
@@ -617,6 +617,9 @@ impl Browser {
     }
 
     fn open_find(&mut self) {
+        if self.fullscreen {
+            return;
+        }
         if !self.find_open {
             self.find_open = true;
             self.apply_bounds();
@@ -685,6 +688,9 @@ impl Browser {
     }
 
     fn toggle_fullscreen(&mut self) {
+        if !self.fullscreen {
+            self.panel = None;
+        }
         self.fullscreen = !self.fullscreen;
         self.window.set_fullscreen(if self.fullscreen {
             Some(Fullscreen::Borderless(None))
@@ -903,6 +909,9 @@ impl Browser {
     }
 
     fn open_panel(&mut self, kind: PanelKind) {
+        if self.fullscreen {
+            self.toggle_fullscreen();
+        }
         self.panel = Some(kind);
         self.apply_bounds();
         self.push_state();
@@ -1329,6 +1338,10 @@ fn rects(width: f64, height: f64, chrome_height: f64) -> (Rect, Rect) {
         to_wry_rect(chrome_rect(width, height, chrome_height)),
         to_wry_rect(content_rect(width, height, chrome_height)),
     )
+}
+
+fn start_page(engine: SearchEngine) -> String {
+    assets::START_PAGE.replace("{{engine}}", engine.base_url())
 }
 
 fn shortcut_script() -> &'static str {

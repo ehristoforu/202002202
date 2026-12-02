@@ -572,10 +572,10 @@
       ["bookmarks", "bookmarks", "bookmarks"],
       ["history", "history", "history"],
       ["downloads", "downloads", "downloads"],
-      ["find", "find", "find"],
+      ["openFind", "find", "find"],
       ["toggleReader", "reader", "reader"],
       ["print", "print", "print"],
-      ["devtools", "devtools", "devtools"],
+      ["devTools", "devtools", "devtools"],
       ["toggleFullscreen", "fullscreen", "fullscreen"],
       ["settings", "settings", "settings"],
     ];
@@ -1085,7 +1085,7 @@
         showPanel("bookmarks");
       } else if (key === "i") {
         event.preventDefault();
-        send({ type: "devtools" });
+        send({ type: "devTools" });
       }
       return;
     }

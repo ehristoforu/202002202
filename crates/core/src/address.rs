@@ -14,6 +14,15 @@ pub enum SearchEngine {
 }
 
 impl SearchEngine {
+    pub fn base_url(self) -> &'static str {
+        match self {
+            Self::DuckDuckGo => "https://duckduckgo.com/",
+            Self::Google => "https://www.google.com/search",
+            Self::Bing => "https://www.bing.com/search",
+            Self::Brave => "https://search.brave.com/search",
+        }
+    }
+
     pub fn endpoint(self) -> &'static str {
         match self {
             Self::DuckDuckGo => "https://duckduckgo.com/?q=",
