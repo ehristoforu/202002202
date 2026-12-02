@@ -41,6 +41,21 @@ const TRACKER_DOMAINS: &[&str] = &[
     "taboola.com",
 ];
 
+/// Conservative cosmetic selectors injected only when tracker blocking is on.
+/// Network-level subresource blocking is not available through the system
+/// webview API used here.
+pub const COSMETIC_CSS: &str = "\
+.adsbygoogle,\
+.ad-banner,\
+.ad-slot,\
+.advertisement,\
+.sponsored-content,\
+[id^=\"google_ads_iframe\"],\
+[data-ad-slot],\
+[aria-label=\"Advertisement\"]\
+{display:none!important}\
+";
+
 const TRACKING_PARAMS: &[&str] = &[
     "fbclid", "gbraid", "gclid", "igshid", "mc_cid", "mc_eid", "msclkid", "wbraid", "yclid",
 ];

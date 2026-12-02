@@ -241,6 +241,11 @@ impl Browser {
         }
 
         if let Some(session) = session {
+            browser.zooms = session
+                .tabs
+                .iter()
+                .map(|tab| (tab.id, tab.zoom.clamp(0.5, 2.0)))
+                .collect();
             browser.tabs = Tabs::restore(session);
             let items: Vec<(TabId, String)> = browser
                 .tabs
@@ -331,7 +336,8 @@ impl Browser {
             .with_permission_handler(|_| PermissionResponse::Deny)
             .with_initialization_script(media_script(block_autoplay, muted))
             .with_initialization_script(shortcut_script())
-            .with_initialization_script(reader_script());
+            .with_initialization_script(reader_script())
+            .with_initialization_script(cosmetic_script(block_trackers));
 
         let builder = user_scripts.into_iter().fold(builder, |builder, script| {
             builder.with_initialization_script(script)
@@ -397,7 +403,7 @@ impl Browser {
     }
 
     fn sleep_tab(&mut self, id: TabId) {
-        if self.tabs.active() == Some(id) {
+        if self.tabs.active() == Some(id) || self.split == Some(id) {
             return;
         }
         if self.views.remove(&id).is_some() {
@@ -1025,6 +1031,9 @@ impl Browser {
         }
         self.views.remove(&id);
         self.last_used.remove(&id);
+        if self.split == Some(id) {
+            self.split = None;
+        }
 
         if self.tabs.is_empty() {
             self.open_tab();
@@ -1039,6 +1048,9 @@ impl Browser {
     fn activate_tab(&mut self, id: TabId) {
         if !self.tabs.activate(id) {
             return;
+        }
+        if self.split == Some(id) {
+            self.split = None;
         }
         self.wake_tab(id);
         self.last_used.insert(id, Instant::now());
@@ -1308,8 +1320,11 @@ impl Browser {
             .filter(|title| !title.is_empty())
             .unwrap_or("Zolt");
 
+        let private = self.tabs.active_tab().is_some_and(|tab| tab.private);
         let window_title = if title == "Zolt" {
             "Zolt".to_owned()
+        } else if private {
+            format!("{title} — Zolt (Private)")
         } else {
             format!("{title} — Zolt")
         };
@@ -1385,9 +1400,16 @@ impl Browser {
     }
 
     fn save_session(&self) {
-        if self.profile.settings.restore_session {
-            self.profile.save_session(&self.tabs.session());
+        if !self.profile.settings.restore_session {
+            return;
         }
+        let mut session = self.tabs.session();
+        for tab in &mut session.tabs {
+            if let Some(zoom) = self.zooms.get(&tab.id) {
+                tab.zoom = *zoom;
+            }
+        }
+        self.profile.save_session(&session);
     }
 
     fn apply_bounds(&self) {
@@ -1638,6 +1660,31 @@ fn escape_html(value: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
+}
+
+fn cosmetic_script(enabled: bool) -> String {
+    if !enabled {
+        return String::new();
+    }
+    let css =
+        serde_json::to_string(zolt_adblock::COSMETIC_CSS).unwrap_or_else(|_| "\"\"".to_owned());
+    format!(
+        "(() => {{
+  const css = {css};
+  const apply = () => {{
+    if (document.getElementById('zolt-cosmetic')) return;
+    const style = document.createElement('style');
+    style.id = 'zolt-cosmetic';
+    style.textContent = css;
+    (document.head || document.documentElement).append(style);
+  }};
+  if (document.readyState === 'loading') {{
+    document.addEventListener('DOMContentLoaded', apply, {{ once: true }});
+  }} else {{
+    apply();
+  }}
+}})();"
+    )
 }
 
 fn shortcut_script() -> &'static str {

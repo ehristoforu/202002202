@@ -239,6 +239,12 @@ pub struct SessionTab {
     pub title: String,
     pub muted: bool,
     pub pinned: bool,
+    #[serde(default = "default_zoom")]
+    pub zoom: f64,
+}
+
+fn default_zoom() -> f64 {
+    1.0
 }
 
 #[cfg(test)]
@@ -252,6 +258,7 @@ mod tests {
             title: title.into(),
             muted: false,
             pinned: false,
+            zoom: 1.0,
         }
     }
 
