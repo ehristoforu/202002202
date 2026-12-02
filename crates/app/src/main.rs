@@ -813,11 +813,11 @@ impl Browser {
         let Some(id) = self.tabs.active() else {
             return;
         };
-        if let Some(view) = self.views.get(&id) {
-            if let Err(error) = view.clear_all_browsing_data() {
-                eprintln!("zolt: cannot clear site data: {error}");
-                return;
-            }
+        if let Some(view) = self.views.get(&id)
+            && let Err(error) = view.clear_all_browsing_data()
+        {
+            eprintln!("zolt: cannot clear site data: {error}");
+            return;
         }
         self.reload();
         self.push_call("toast", &"dataCleared");
