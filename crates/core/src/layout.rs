@@ -1,5 +1,9 @@
-/// Height of the trusted UI strip above page content.
-pub const CHROME_HEIGHT: f64 = 76.0;
+/// Tab strip above the toolbar.
+pub const TAB_STRIP_HEIGHT: f64 = 38.0;
+/// Navigation toolbar.
+pub const TOOLBAR_HEIGHT: f64 = 76.0;
+/// Height of the trusted UI above page content.
+pub const CHROME_HEIGHT: f64 = TAB_STRIP_HEIGHT + TOOLBAR_HEIGHT;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -44,7 +48,7 @@ mod tests {
     fn content_starts_below_chrome() {
         assert_eq!(
             content_rect(1280.0, 800.0, CHROME_HEIGHT),
-            Rect::new(0.0, 76.0, 1280.0, 724.0)
+            Rect::new(0.0, 114.0, 1280.0, 686.0)
         );
     }
 

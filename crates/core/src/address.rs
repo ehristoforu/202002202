@@ -1,9 +1,28 @@
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use url::{Url, form_urlencoded};
 
-/// DuckDuckGo is the default until settings arrive in M2.
-pub const DEFAULT_SEARCH_ENDPOINT: &str = "https://duckduckgo.com/?q=";
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchEngine {
+    #[default]
+    DuckDuckGo,
+    Google,
+    Bing,
+    Brave,
+}
+
+impl SearchEngine {
+    pub fn endpoint(self) -> &'static str {
+        match self {
+            Self::DuckDuckGo => "https://duckduckgo.com/?q=",
+            Self::Google => "https://www.google.com/search?q=",
+            Self::Bing => "https://www.bing.com/search?q=",
+            Self::Brave => "https://search.brave.com/search?q=",
+        }
+    }
+}
 
 /// Schemes the address bar may navigate to. `javascript:`, `data:` and
 /// `file:` are deliberately excluded from typed input.
@@ -70,9 +89,9 @@ pub fn resolve_address(input: &str) -> Result<AddressTarget, AddressError> {
 }
 
 /// Percent-encode a query for the configured search endpoint.
-pub fn search_url(query: &str) -> String {
+pub fn search_url(query: &str, engine: SearchEngine) -> String {
     let encoded: String = form_urlencoded::byte_serialize(query.as_bytes()).collect();
-    format!("{DEFAULT_SEARCH_ENDPOINT}{encoded}")
+    format!("{}{encoded}", engine.endpoint())
 }
 
 fn scheme_of(input: &str) -> Option<&str> {
@@ -168,6 +187,25 @@ mod tests {
 
     #[test]
     fn search_query_is_encoded() {
-        assert_eq!(search_url("a b&c"), "https://duckduckgo.com/?q=a+b%26c");
+        assert_eq!(
+            search_url("a b&c", SearchEngine::DuckDuckGo),
+            "https://duckduckgo.com/?q=a+b%26c"
+        );
+    }
+
+    #[test]
+    fn every_engine_uses_its_endpoint() {
+        assert_eq!(
+            search_url("zolt", SearchEngine::Google),
+            "https://www.google.com/search?q=zolt"
+        );
+        assert_eq!(
+            search_url("zolt", SearchEngine::Bing),
+            "https://www.bing.com/search?q=zolt"
+        );
+        assert_eq!(
+            search_url("zolt", SearchEngine::Brave),
+            "https://search.brave.com/search?q=zolt"
+        );
     }
 }

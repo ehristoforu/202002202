@@ -11,24 +11,31 @@
     <link rel="stylesheet" href="/styles/app.css">
   </head>
   <body>
-    <header class="toolbar">
-      <nav class="nav" aria-label="Navigation">
-        <button id="back" class="icon" type="button" aria-label="Back" title="Back" disabled>&#8592;</button>
-        <button id="forward" class="icon" type="button" aria-label="Forward" title="Forward" disabled>&#8594;</button>
-        <button id="reload" class="icon" type="button" aria-label="Reload" title="Reload">&#8635;</button>
-      </nav>
+    <header class="chrome">
+      <div class="tabstrip">
+        <div id="tabs" class="tabs" role="tablist" aria-label="Tabs"></div>
+        <button id="newtab" class="newtab" type="button" aria-label="New tab" title="New tab">+</button>
+      </div>
 
-      <form id="omnibox" class="omnibox" autocomplete="off">
-        <input
-          id="address"
-          type="text"
-          spellcheck="false"
-          placeholder="Search or enter address"
-          aria-label="Address and search"
-        >
-      </form>
+      <div class="toolbar">
+        <nav class="nav" aria-label="Navigation">
+          <button id="back" class="icon" type="button" aria-label="Back" title="Back" disabled>&#8592;</button>
+          <button id="forward" class="icon" type="button" aria-label="Forward" title="Forward" disabled>&#8594;</button>
+          <button id="reload" class="icon" type="button" aria-label="Reload" title="Reload">&#8635;</button>
+        </nav>
 
-      <div id="status" class="status" role="status" aria-live="polite"></div>
+        <form id="omnibox" class="omnibox" autocomplete="off">
+          <input
+            id="address"
+            type="text"
+            spellcheck="false"
+            placeholder="Search or enter address"
+            aria-label="Address and search"
+          >
+        </form>
+
+        <div id="status" class="status" role="status" aria-live="polite"></div>
+      </div>
     </header>
 
     <div class="progress" aria-hidden="true"></div>

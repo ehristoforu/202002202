@@ -2,6 +2,10 @@
 
 mod assets;
 mod ipc;
+mod profile;
+mod settings;
+
+use std::collections::HashMap;
 
 use serde::Serialize;
 use tao::{
@@ -20,31 +24,42 @@ use zolt_core::{
     address::{AddressTarget, resolve_address, search_url},
     layout::{Rect as LayoutRect, chrome_rect, content_rect},
     navigation::{display_url, is_allowed_content_url, is_trusted_ui_url},
+    tab::{TabId, Tabs},
 };
 use zolt_engine::Surface;
 
 use ipc::IpcCommand;
+use profile::Profile;
 
 const INITIAL_WIDTH: f64 = 1280.0;
 const INITIAL_HEIGHT: f64 = 800.0;
 const MIN_WIDTH: f64 = 640.0;
 const MIN_HEIGHT: f64 = 480.0;
-const CHROME_HEIGHT: f64 = 76.0;
 const UI_URL: &str = "zolt://localhost/";
 const MAX_IPC_BYTES: usize = 8 * 1024;
 const MAX_ADDRESS_BYTES: usize = 4 * 1024;
+const MAX_SESSION_TABS: usize = 50;
 
 #[derive(Debug)]
 enum UserEvent {
     Ipc(IpcCommand),
     UiLoaded,
-    UrlChanged(String),
-    TitleChanged(String),
-    LoadStarted,
-    LoadFinished,
+    UrlChanged { tab: TabId, url: String },
+    TitleChanged { tab: TabId, title: String },
+    LoadStarted { tab: TabId },
+    LoadFinished { tab: TabId },
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TabView {
+    id: TabId,
+    title: String,
+    url: String,
+    loading: bool,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UiState {
     url: String,
@@ -52,42 +67,35 @@ struct UiState {
     loading: bool,
     can_go_back: bool,
     can_go_forward: bool,
-}
-
-impl Default for UiState {
-    fn default() -> Self {
-        Self {
-            url: String::new(),
-            title: "Zolt".to_owned(),
-            loading: false,
-            can_go_back: false,
-            can_go_forward: false,
-        }
-    }
+    tabs: Vec<TabView>,
+    active_id: Option<TabId>,
 }
 
 struct Browser {
     // Webviews drop before the surface and contexts that own their platform
     // backing.
     ui: WebView,
-    content: WebView,
+    views: HashMap<TabId, WebView>,
     #[allow(dead_code)] // Keeps the GTK container alive for the webviews.
     surface: Surface,
     #[allow(dead_code)] // Keeps the UI web context alive for the webview.
     ui_context: WebContext,
-    #[allow(dead_code)] // Keeps the content web context alive for the webview.
+    #[allow(dead_code)] // Keeps the content web context alive for the webviews.
     content_context: WebContext,
     window: Window,
-    state: UiState,
+    proxy: EventLoopProxy<UserEvent>,
+    tabs: Tabs,
+    profile: Profile,
     ui_ready: bool,
 }
 
 impl Browser {
     fn new(window: Window, proxy: EventLoopProxy<UserEvent>) -> Result<Self, SurfaceError> {
+        let profile = Profile::open();
         let surface = Surface::new(&window)?;
         let mut ui_context = WebContext::new(None);
-        let mut content_context = WebContext::new(None);
-        let (ui_bounds, content_bounds) = bounds(&window);
+        let content_context = WebContext::new(None);
+        let (ui_bounds, _) = bounds(&window);
 
         let ui_ipc_proxy = proxy.clone();
         let ui_load_proxy = proxy.clone();
@@ -114,47 +122,94 @@ impl Browser {
                 }),
         )?;
 
-        let nav_proxy = proxy.clone();
-        let title_proxy = proxy.clone();
-        let load_proxy = proxy;
-        let content = surface.build(
-            &window,
-            WebViewBuilder::new_with_web_context(&mut content_context)
-                .with_bounds(content_bounds)
-                .with_html(assets::START_PAGE)
-                .with_navigation_handler(move |url| {
-                    if !is_allowed_content_url(&url) {
-                        return false;
-                    }
-                    let _ = nav_proxy.send_event(UserEvent::UrlChanged(url));
-                    true
-                })
-                .with_document_title_changed_handler(move |title| {
-                    let _ = title_proxy.send_event(UserEvent::TitleChanged(title));
-                })
-                .with_on_page_load_handler(move |event, _| {
-                    let event = match event {
-                        PageLoadEvent::Started => UserEvent::LoadStarted,
-                        PageLoadEvent::Finished => UserEvent::LoadFinished,
-                    };
-                    let _ = load_proxy.send_event(event);
-                })
-                .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-                .with_permission_handler(|_| PermissionResponse::Deny),
-        )?;
-
-        let _ = content.focus();
-
-        Ok(Self {
+        let mut browser = Self {
             ui,
-            content,
+            views: HashMap::new(),
             surface,
             ui_context,
             content_context,
             window,
-            state: UiState::default(),
+            proxy,
+            tabs: Tabs::new(),
+            profile,
             ui_ready: false,
-        })
+        };
+
+        let mut session = if browser.profile.settings.restore_session {
+            browser.profile.load_session()
+        } else {
+            None
+        };
+
+        if let Some(session) = session.as_mut() {
+            session.tabs.truncate(MAX_SESSION_TABS);
+        }
+
+        if let Some(session) = session {
+            browser.tabs = Tabs::restore(session);
+            let items: Vec<(TabId, String)> = browser
+                .tabs
+                .iter()
+                .map(|tab| (tab.id, tab.url.clone()))
+                .collect();
+
+            for (id, url) in items {
+                if let Err(error) = browser.create_view(id, &url) {
+                    eprintln!("zolt: failed to restore tab {id}: {error}");
+                    browser.tabs.close(id);
+                }
+            }
+        }
+
+        if browser.tabs.is_empty() {
+            browser.open_tab();
+        } else {
+            browser.show_active();
+        }
+
+        browser.update_window_title();
+        Ok(browser)
+    }
+
+    fn create_view(&mut self, id: TabId, url: &str) -> Result<(), SurfaceError> {
+        let (_, content_bounds) = bounds(&self.window);
+
+        let nav_proxy = self.proxy.clone();
+        let title_proxy = self.proxy.clone();
+        let load_proxy = self.proxy.clone();
+
+        let builder = WebViewBuilder::new_with_web_context(&mut self.content_context)
+            .with_bounds(content_bounds)
+            .with_visible(false)
+            .with_navigation_handler(move |url| {
+                if !is_allowed_content_url(&url) {
+                    return false;
+                }
+                let _ = nav_proxy.send_event(UserEvent::UrlChanged { tab: id, url });
+                true
+            })
+            .with_document_title_changed_handler(move |title| {
+                let _ = title_proxy.send_event(UserEvent::TitleChanged { tab: id, title });
+            })
+            .with_on_page_load_handler(move |event, _| {
+                let event = match event {
+                    PageLoadEvent::Started => UserEvent::LoadStarted { tab: id },
+                    PageLoadEvent::Finished => UserEvent::LoadFinished { tab: id },
+                };
+                let _ = load_proxy.send_event(event);
+            })
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_permission_handler(|_| PermissionResponse::Deny);
+
+        let builder = if url.is_empty() {
+            builder.with_html(assets::START_PAGE)
+        } else {
+            builder.with_url(url)
+        };
+
+        let view = self.surface.build(&self.window, builder)?;
+        self.views.insert(id, view);
+        Ok(())
     }
 
     fn handle(&mut self, event: UserEvent) {
@@ -167,109 +222,269 @@ impl Browser {
                 self.ui_ready = true;
                 self.push_state();
             }
-            UserEvent::UrlChanged(url) => {
-                if let Some(url) = display_url(&url) {
-                    self.state.url = url.to_owned();
-                    self.push_state();
+            UserEvent::UrlChanged { tab, url } => {
+                if let Some(url) = display_url(&url)
+                    && let Some(meta) = self.tabs.get_mut(tab)
+                {
+                    meta.url = url.to_owned();
                 }
-            }
-            UserEvent::TitleChanged(title) => self.set_title(title),
-            UserEvent::LoadStarted => {
-                self.state.loading = true;
                 self.push_state();
             }
-            UserEvent::LoadFinished => {
+            UserEvent::TitleChanged { tab, title } => {
+                let title = title.trim();
+                if let Some(meta) = self.tabs.get_mut(tab) {
+                    meta.title = if title.is_empty() {
+                        "New Tab".to_owned()
+                    } else {
+                        title.to_owned()
+                    };
+                }
+                if self.tabs.active() == Some(tab) {
+                    self.update_window_title();
+                }
+                self.push_state();
+            }
+            UserEvent::LoadStarted { tab } => {
+                if let Some(meta) = self.tabs.get_mut(tab) {
+                    meta.loading = true;
+                }
+                self.push_state();
+            }
+            UserEvent::LoadFinished { tab } => {
                 eprintln!("zolt: page loaded");
-                self.state.loading = false;
-                self.refresh();
+                self.refresh_tab(tab);
+                if let Some(meta) = self.tabs.get_mut(tab) {
+                    meta.loading = false;
+                }
+                self.update_window_title();
+                self.push_state();
+                self.save_session();
             }
         }
     }
 
     fn handle_command(&mut self, command: IpcCommand) {
         match command {
-            IpcCommand::Navigate { input } => {
-                if input.len() > MAX_ADDRESS_BYTES {
-                    return;
-                }
-                let Ok(target) = resolve_address(&input) else {
-                    return;
-                };
-                let url = match target {
-                    AddressTarget::Url(url) => url,
-                    AddressTarget::Search(query) => search_url(&query),
-                };
-
-                self.state.loading = true;
-                self.state.url = display_url(&url).unwrap_or_default().to_owned();
-                if self.content.load_url(&url).is_err() {
-                    self.state.loading = false;
-                }
-                let _ = self.content.focus();
-                self.push_state();
-            }
-            IpcCommand::Back => {
-                let _ = self.content.go_back();
-                let _ = self.content.focus();
-            }
-            IpcCommand::Forward => {
-                let _ = self.content.go_forward();
-                let _ = self.content.focus();
-            }
-            IpcCommand::Reload => {
-                self.state.loading = true;
-                if self.content.reload().is_err() {
-                    self.state.loading = false;
-                }
-                self.push_state();
-            }
+            IpcCommand::Navigate { input } => self.navigate(&input),
+            IpcCommand::Back => self.go_back(),
+            IpcCommand::Forward => self.go_forward(),
+            IpcCommand::Reload => self.reload(),
+            IpcCommand::NewTab => self.open_tab(),
+            IpcCommand::CloseTab { id } => self.close_tab(id),
+            IpcCommand::ActivateTab { id } => self.activate_tab(id),
         }
     }
 
-    fn refresh(&mut self) {
-        if let Ok(url) = self.content.url()
-            && let Some(url) = display_url(&url)
-        {
-            self.state.url = url.to_owned();
+    fn navigate(&mut self, input: &str) {
+        if input.len() > MAX_ADDRESS_BYTES {
+            return;
         }
-        self.state.can_go_back = self.content.can_go_back().unwrap_or(false);
-        self.state.can_go_forward = self.content.can_go_forward().unwrap_or(false);
+        let Some(id) = self.tabs.active() else {
+            return;
+        };
+        let Ok(target) = resolve_address(input) else {
+            return;
+        };
+        let url = match target {
+            AddressTarget::Url(url) => url,
+            AddressTarget::Search(query) => search_url(&query, self.profile.settings.search_engine),
+        };
+
+        if let Some(meta) = self.tabs.get_mut(id) {
+            meta.loading = true;
+            meta.url = display_url(&url).unwrap_or_default().to_owned();
+        }
+        if let Some(view) = self.views.get(&id) {
+            if view.load_url(&url).is_err()
+                && let Some(meta) = self.tabs.get_mut(id)
+            {
+                meta.loading = false;
+            }
+            let _ = view.focus();
+        }
         self.push_state();
     }
 
-    fn set_title(&mut self, title: String) {
-        let title = title.trim();
-        self.state.title = if title.is_empty() {
-            "Zolt".to_owned()
-        } else {
-            title.to_owned()
+    fn go_back(&mut self) {
+        self.navigate_history(false);
+    }
+
+    fn go_forward(&mut self) {
+        self.navigate_history(true);
+    }
+
+    fn navigate_history(&mut self, forward: bool) {
+        let Some(id) = self.tabs.active() else {
+            return;
+        };
+        if let Some(view) = self.views.get(&id) {
+            let result = if forward {
+                view.go_forward()
+            } else {
+                view.go_back()
+            };
+            if result.is_ok() {
+                let _ = view.focus();
+            }
+        }
+    }
+
+    fn reload(&mut self) {
+        let Some(id) = self.tabs.active() else {
+            return;
+        };
+        if let Some(meta) = self.tabs.get_mut(id) {
+            meta.loading = true;
+        }
+        if let Some(view) = self.views.get(&id) {
+            if view.reload().is_err()
+                && let Some(meta) = self.tabs.get_mut(id)
+            {
+                meta.loading = false;
+            }
+            let _ = view.focus();
+        }
+        self.push_state();
+    }
+
+    fn open_tab(&mut self) {
+        let id = self.tabs.add("", "New Tab");
+        if let Err(error) = self.create_view(id, "") {
+            eprintln!("zolt: failed to create tab: {error}");
+            self.tabs.close(id);
+            return;
+        }
+        self.show_active();
+        self.push_state();
+        self.save_session();
+    }
+
+    fn close_tab(&mut self, id: TabId) {
+        if !self.tabs.close(id) {
+            return;
+        }
+        self.views.remove(&id);
+
+        if self.tabs.is_empty() {
+            self.open_tab();
+            return;
+        }
+
+        self.show_active();
+        self.push_state();
+        self.save_session();
+    }
+
+    fn activate_tab(&mut self, id: TabId) {
+        if !self.tabs.activate(id) {
+            return;
+        }
+        self.show_active();
+        self.push_state();
+        self.save_session();
+    }
+
+    fn show_active(&mut self) {
+        let active = self.tabs.active();
+        for (id, view) in &self.views {
+            let _ = view.set_visible(Some(*id) == active);
+        }
+        if let Some(view) = active.and_then(|id| self.views.get(&id)) {
+            let _ = view.focus();
+        }
+        self.update_window_title();
+    }
+
+    fn refresh_tab(&mut self, id: TabId) {
+        let values = match self.views.get(&id) {
+            Some(view) => {
+                let url = view
+                    .url()
+                    .ok()
+                    .and_then(|url| display_url(&url).map(str::to_owned));
+                let back = view.can_go_back().unwrap_or(false);
+                let forward = view.can_go_forward().unwrap_or(false);
+                Some((url, back, forward))
+            }
+            None => None,
         };
 
-        let window_title = if self.state.title == "Zolt" {
+        let Some((url, back, forward)) = values else {
+            return;
+        };
+        if let Some(meta) = self.tabs.get_mut(id) {
+            if let Some(url) = url {
+                meta.url = url;
+            }
+            meta.can_go_back = back;
+            meta.can_go_forward = forward;
+        }
+    }
+
+    fn update_window_title(&self) {
+        let title = self
+            .tabs
+            .active_tab()
+            .map(|tab| tab.title.trim())
+            .filter(|title| !title.is_empty())
+            .unwrap_or("Zolt");
+
+        let window_title = if title == "Zolt" {
             "Zolt".to_owned()
         } else {
-            format!("{} — Zolt", self.state.title)
+            format!("{title} — Zolt")
         };
         self.window.set_title(&window_title);
-        self.push_state();
+    }
+
+    fn state(&self) -> UiState {
+        let active = self.tabs.active_tab();
+        UiState {
+            url: active.map(|tab| tab.url.clone()).unwrap_or_default(),
+            title: active
+                .map(|tab| tab.title.clone())
+                .unwrap_or_else(|| "Zolt".to_owned()),
+            loading: active.map(|tab| tab.loading).unwrap_or(false),
+            can_go_back: active.map(|tab| tab.can_go_back).unwrap_or(false),
+            can_go_forward: active.map(|tab| tab.can_go_forward).unwrap_or(false),
+            tabs: self
+                .tabs
+                .iter()
+                .map(|tab| TabView {
+                    id: tab.id,
+                    title: tab.title.clone(),
+                    url: tab.url.clone(),
+                    loading: tab.loading,
+                })
+                .collect(),
+            active_id: self.tabs.active(),
+        }
     }
 
     fn push_state(&self) {
         if !self.ui_ready {
             return;
         }
-        let Ok(json) = serde_json::to_string(&self.state) else {
+        let Ok(json) = serde_json::to_string(&self.state()) else {
             return;
         };
         let script = format!("window.zolt.update({json});");
         let _ = self.ui.evaluate_script(&script);
     }
 
+    fn save_session(&self) {
+        if self.profile.settings.restore_session {
+            self.profile.save_session(&self.tabs.session());
+        }
+    }
+
     fn resize(&mut self, size: PhysicalSize<u32>) {
         let logical = size.to_logical::<f64>(self.window.scale_factor());
         let (ui_bounds, content_bounds) = rects(logical.width, logical.height);
         let _ = self.ui.set_bounds(ui_bounds);
-        let _ = self.content.set_bounds(content_bounds);
+        for view in self.views.values() {
+            let _ = view.set_bounds(content_bounds);
+        }
     }
 }
 
@@ -345,8 +560,12 @@ fn bounds(window: &Window) -> (Rect, Rect) {
 
 fn rects(width: f64, height: f64) -> (Rect, Rect) {
     (
-        to_wry_rect(chrome_rect(width, height, CHROME_HEIGHT)),
-        to_wry_rect(content_rect(width, height, CHROME_HEIGHT)),
+        to_wry_rect(chrome_rect(width, height, zolt_core::layout::CHROME_HEIGHT)),
+        to_wry_rect(content_rect(
+            width,
+            height,
+            zolt_core::layout::CHROME_HEIGHT,
+        )),
     )
 }
 

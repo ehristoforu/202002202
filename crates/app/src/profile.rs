@@ -1,0 +1,88 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use zolt_core::tab::Session;
+
+use crate::settings::Settings;
+
+/// Small JSON profile: settings now, SQLite history/bookmarks in M2b.
+pub struct Profile {
+    dir: Option<PathBuf>,
+    pub settings: Settings,
+}
+
+impl Profile {
+    pub fn open() -> Self {
+        let dir = profile_dir();
+        if let Some(dir) = &dir {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let (settings, settings_path) = match &dir {
+            Some(dir) => {
+                let path = dir.join("settings.json");
+                let settings = read_json(&path).unwrap_or_default();
+                (settings, Some(path))
+            }
+            None => (Settings::default(), None),
+        };
+
+        if let Some(path) = settings_path
+            && !path.exists()
+        {
+            write_json(&path, &settings);
+        }
+
+        Self { dir, settings }
+    }
+
+    pub fn load_session(&self) -> Option<Session> {
+        let dir = self.dir.as_ref()?;
+        read_json(&dir.join("session.json"))
+    }
+
+    pub fn save_session(&self, session: &Session) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        write_json(&dir.join("session.json"), session);
+    }
+}
+
+fn profile_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("ZOLT_PROFILE_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Zolt"))
+    }
+
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .map(|base| base.join("zolt"))
+    }
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T) {
+    let Ok(bytes) = serde_json::to_vec_pretty(value) else {
+        return;
+    };
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, bytes).is_err() {
+        return;
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        // Windows refuses to replace an existing file with rename.
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
