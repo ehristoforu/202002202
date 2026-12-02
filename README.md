@@ -5,11 +5,12 @@ A lightweight, memory-conscious desktop browser for Windows 11 and Linux
 on Windows, WebKitGTK 4.1 on Linux. An optional original C++ engine is a later
 milestone and never blocks the system-engine build.
 
-Status: **2.0 — monochrome desktop UI**. A strict black-and-white shell with
-SVG icons, English/Russian interface, command menu, reader view, private tabs,
-pinned/reopened/duplicated tabs, downloads, find, zoom, print, devtools and
-touchpad navigation gestures. The system webview remains the production engine.
-The native C++ Zolt Engine is still a tested skeleton, not a renderer.
+Status: **2.1 — monochrome desktop UI**. Strict black-and-white shell with SVG
+icons, English/Russian interface, command menu, reader view, private tabs,
+pinned/reopened/duplicated/dragged tabs, split view, downloads, find, zoom,
+print, devtools, site information, bookmark import, HTTPS-first navigation and
+touchpad gestures. The system webview remains the production engine. The native
+C++ Zolt Engine is still a tested skeleton, not a renderer.
 
 ## Rules that shape the code
 
@@ -28,14 +29,19 @@ The native C++ Zolt Engine is still a tested skeleton, not a renderer.
 - Monochrome UI, inline SVG icons, light/dark/system themes, reduced-motion
   support and animated but non-flickering tab updates.
 - English and Russian interface with automatic system-language detection.
-- Tabs: new, close, activate, pin, duplicate, reopen closed, cycle, jump by
-  number; private tabs use an incognito webview and are never persisted.
+- Tabs: new, close, activate, pin, duplicate, reopen closed, drag to reorder,
+  cycle, jump by number; private tabs use an incognito webview and are never
+  persisted. Split view shows two tabs side by side.
 - Sleeping tabs: idle background tabs and tabs above the live cap release
   their webviews and reload on activation.
 - Session restore of regular tabs, titles, mute state and pinned order.
 - Full-window panels for bookmarks, history, downloads, settings and the
   command menu (`Ctrl+K`), so panels never resize page content.
-- Address bar, search fallback, back/forward/reload, bookmark star.
+- Address bar, search fallback, back/forward/reload, bookmark star,
+  HTTPS-first upgrade and URL opening from the command line.
+- Site information panel with connection, engine, memory, live tabs, zoom and
+  blocked-tracker count; clear site data and unlock copy actions.
+- Bookmark import from local Chrome, Chromium, Edge and Brave profiles.
 - Find in page, per-tab zoom, downloads, print, developer tools, full screen.
 - Reader view that extracts the main article into a clean monochrome overlay.
 - Touchpad back/forward swipe and pinch zoom through the engine.
@@ -127,8 +133,8 @@ The release tarball contains `zolt`, `zolt.desktop`, `zolt.svg` and
 `install.sh`:
 
 ```sh
-tar -xzf zolt-2.0.0-linux-x86_64.tar.gz
-cd zolt-2.0.0-linux-x86_64
+tar -xzf zolt-2.1.0-linux-x86_64.tar.gz
+cd zolt-2.1.0-linux-x86_64
 ./install.sh
 ```
 

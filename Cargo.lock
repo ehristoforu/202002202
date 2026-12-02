@@ -2694,14 +2694,14 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zolt-adblock"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "url",
 ]
 
 [[package]]
 name = "zolt-app"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2715,7 +2715,7 @@ dependencies = [
 
 [[package]]
 name = "zolt-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2724,7 +2724,7 @@ dependencies = [
 
 [[package]]
 name = "zolt-engine"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "gtk",
  "tao",
@@ -2733,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "zolt-storage"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "rusqlite",
  "serde",
