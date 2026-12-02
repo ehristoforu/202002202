@@ -513,7 +513,7 @@ impl Browser {
                 if self.panel == Some(PanelKind::Downloads) {
                     self.push_downloads();
                 }
-                self.push_call("toast", if ok { "saved" } else { "failed" });
+                self.push_call("toast", &if ok { "saved" } else { "failed" });
             }
         }
     }
@@ -628,6 +628,7 @@ impl Browser {
             self.find_open = true;
             self.apply_bounds();
         }
+        let _ = self.ui.focus();
         self.push_call("focusFind", &());
     }
 
@@ -639,6 +640,7 @@ impl Browser {
     }
 
     fn focus_address(&self) {
+        let _ = self.ui.focus();
         self.push_call("focusAddress", &());
     }
 
@@ -918,6 +920,7 @@ impl Browser {
         }
         self.panel = Some(kind);
         self.apply_bounds();
+        let _ = self.ui.focus();
         self.push_state();
         self.load_panel(kind);
     }
